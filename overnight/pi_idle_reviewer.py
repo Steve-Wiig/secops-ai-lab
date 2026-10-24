@@ -18,7 +18,7 @@ def process_patch(patch_dict, patch_json_str):
             raise RuntimeError("Fatal: REDIS_PASSWORD must be explicitly configured")
         r = redis.Redis(
             password=redis_pwd,
-            host='192.168.1.31',
+            host=os.environ.get('REDIS_HOST', '127.0.0.1'),
             port=6379,
             db=0,
             decode_responses=True,
