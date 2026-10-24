@@ -166,9 +166,8 @@ class TriageQueueManager:
         CREATE INDEX IF NOT EXISTS idx_triage_queue_lease_expires
             ON triage_queue (lease_expires_at) WHERE status = 'processing';
 
-        CREATE INDEX IF NOT EXISTS idx_triage_queue_stale_processing
-            ON triage_queue(id)
-            WHERE status='processing' AND lease_expires_at < datetime('now');
+        -- Removed idx_triage_queue_stale_processing (non-deterministic datetime('now') in partial index)
+        -- The idx_triage_queue_lease_expires index above already covers this query path.
         """
         self.cursor.executescript(schema_sql)
         self.conn.commit()
@@ -444,11 +443,13 @@ class TriageQueueManager:
                         "pending",
                         expected_lease_expires_at=lease_expires_at,
                     )
-                    self.conn.execute(
+                    result = self.conn.execute(
                         "UPDATE triage_queue SET last_modified_by = 'system' "
                         "WHERE id = ? AND status = 'pending'",
                         (job_id,),
                     )
+                    if result.rowcount != 1:
+                        logger.warning("Stale reset follow-up affected %d rows for job %d", result.rowcount, job_id)
                     reset_count += 1
                     logger.info(
                         "Stale job %d reset to pending (attempt %d/%d)",
@@ -467,12 +468,14 @@ class TriageQueueManager:
                         "pending",
                         expected_lease_expires_at=lease_expires_at,
                     )
-                    self.conn.execute(
+                    result = self.conn.execute(
                         "UPDATE triage_queue SET failure_reason = 'critical_escalation_no_approval', "
                         "last_modified_by = 'system' "
                         "WHERE id = ? AND status = 'pending'",
                         (job_id,),
                     )
+                    if result.rowcount != 1:
+                        logger.warning("Critical escalation follow-up affected %d rows for job %d", result.rowcount, job_id)
                     logger.warning(
                         "ALERT: Critical job %d exceeded max attempts but lacks approval to fail. "
                         "Moved back to pending with escalation flag. Manual intervention required.",
@@ -492,12 +495,14 @@ class TriageQueueManager:
                     "lease_expired_max_attempts",
                     expected_lease_expires_at=lease_expires_at,
                 )
-                self.conn.execute(
+                result = self.conn.execute(
                     "UPDATE triage_queue SET completed_at = ?, "
                     "last_modified_by = 'system' "
                     "WHERE id = ? AND status = 'failed'",
                     (now, job_id),
                 )
+                if result.rowcount != 1:
+                    logger.warning("Stale fail follow-up affected %d rows for job %d", result.rowcount, job_id)
                 failed_count += 1
                 logger.info("Stale job %d failed after max attempts", job_id)
             except StateTransitionViolation as e:
