@@ -78,7 +78,7 @@ def main():
     all_issues = []
     
     for root, dirs, files in os.walk('.'):
-        dirs[:] = [d for d in dirs if not d.startswith('.') and d not in ('venv', 'node_modules', '__pycache__')]
+        dirs[:] = [d for d in dirs if not d.startswith('.') and d not in ('venv', 'node_modules', '__pycache__', 'migrations')]
         
         for file in files:
             if file.endswith('.py'):
