@@ -165,6 +165,10 @@ class TriageQueueManager:
 
         CREATE INDEX IF NOT EXISTS idx_triage_queue_lease_expires
             ON triage_queue (lease_expires_at) WHERE status = 'processing';
+
+        CREATE INDEX IF NOT EXISTS idx_triage_queue_stale_processing
+            ON triage_queue(id)
+            WHERE status='processing' AND lease_expires_at < datetime('now');
         """
         self.cursor.executescript(schema_sql)
         self.conn.commit()
