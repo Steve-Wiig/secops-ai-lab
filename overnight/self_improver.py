@@ -1240,6 +1240,11 @@ def _handle_protected_kernel(rel_target, file_path, issue):
         return _set_auto_fix_outcome(AutoFixOutcome.ESCALATED, True)
     return None
 
+def _handle_ast_defeat(original, file_path, issue, _rel_target):
+    if is_ast_defeated(original):
+        return _set_auto_fix_outcome(AutoFixOutcome.FAILED, False)
+    return None
+
 def apply_auto_fix(file_path, issue, api_keys, advisory_fingerprint=None):
     _budget_state = AdvisoryAttemptState(
         advisory_id=str(file_path),
@@ -1275,7 +1280,9 @@ def apply_auto_fix(file_path, issue, api_keys, advisory_fingerprint=None):
     if protected_result is not None:
         return protected_result
 
-    if is_ast_defeated(original): return _set_auto_fix_outcome(AutoFixOutcome.FAILED, False)
+    defeat_result = _handle_ast_defeat(original, file_path, issue, _rel_target)
+    if defeat_result is not None:
+        return defeat_result
     if issue.get('category', '').lower() in ['style', 'documentation']: return _set_auto_fix_outcome(AutoFixOutcome.FAILED, False)
 
     targets = _get_test_targets(file_path)
