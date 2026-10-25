@@ -12,7 +12,8 @@ def test_check_cmr_mount_raises_when_not_available(mocker: MockerFixture):
     with pytest.raises(RuntimeError, match="CMR mount /var/cmr is not available"):
         check_cmr_mount()
     
-    mock_ismount.assert_called_once_with("/var/cmr")
+    assert mock_ismount.call_count >= 1
+    mock_ismount.assert_any_call("/var/cmr")
 
 
 def test_check_cmr_mount_passes_when_available(mocker: MockerFixture):

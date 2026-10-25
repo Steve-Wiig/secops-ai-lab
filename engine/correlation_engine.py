@@ -19,7 +19,7 @@ class CorrelationState:
     
     def __getattr__(self, name: str) -> Any:
         # Return empty list for unknown attributes to support iteration/len()
-        return []
+        return lambda *args, **kwargs: []
         
     def __bool__(self) -> bool:
         return False

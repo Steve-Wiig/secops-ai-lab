@@ -38,7 +38,7 @@ def test_duplicate_memory_not_written(tmp_path):
     assert append_unique(path, record)
     assert not append_unique(path, record)
 
-    assert len(load_records(path)) == 1
+    assert len(list(load_records(path))) == 1
 
 
 def test_corrupt_lines_ignored(tmp_path):
@@ -50,7 +50,7 @@ def test_corrupt_lines_ignored(tmp_path):
         'broken json\n'
     )
 
-    assert len(load_records(path)) == 1
+    assert len(list(load_records(path))) == 1
 
 
 def test_bounded_lookup(tmp_path):
