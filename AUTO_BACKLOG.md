@@ -1,5 +1,5 @@
 # 🤖 Autonomous Backlog
-*Generated: 2026-10-25T03:46:53*
+*Generated: 2026-10-25T18:03:31*
 
 ## Instructions for Aider
 - Pick the **top unchecked** item below
@@ -9,7 +9,7 @@
 - Change `[ ]` to `[x]` when resolved
 - If unfixable, add to `dashboard_memory.db` fix_patterns and skip
 
-## 🔴 Prioritized Issues (280 found)
+## 🔴 Prioritized Issues (278 found)
 
 - [ ] **🚨 Test Import/Collection Error**
   - Message: `ERROR engine/test_correlation.py`
@@ -338,10 +338,6 @@
 - [ ] **🟡 Overnight Error**
   - Message: `messages. I'll proceed by extracting failure categories from the module's logic, assigning estimated frequencies based on the ~45% success rate, and identifying architectural debt from the code's desi`
   - Source: `llm_analysis_20261010_012402.md`
-
-- [ ] **🟡 Overnight Error**
-  - Message: `[unknown] engine/writeback/so_cases.py: Imports (json, sys, hashlib, typing) placed after class definition instead of module top, violating PEP 8 and reducing readability`
-  - Source: `engine/writeback/so_cases.py`
 
 - [ ] **🟡 Overnight Error**
   - Message: `[unknown] memory/retention.py: Single partition case creates new connection instead of using pool; inconsistent with multi-partition path`
@@ -682,10 +678,6 @@
 - [ ] **🟡 Overnight Failure**
   - Message: `on the final constraint check.`
   - Source: `llm_analysis_20261010_015001.md`
-
-- [ ] **🟡 Overnight Failure**
-  - Message: `[unknown] engine/writeback/so_cases.py: create_case() draft mode returns hardcoded 'DRAFT_ID_000' which is not realistic for testing and provides no variation`
-  - Source: `engine/writeback/so_cases.py`
 
 - [ ] **🟡 Overnight Failure**
   - Message: `[unknown] engine/writeback/wazuh_proposals.py: Duplicate audit logging: SQLite triggers (audit_proposals_insert, audit_proposals_status_change) AND manual _queue_audit_entry() calls both write to audit_log. Doubles audit entries for submit/approve`

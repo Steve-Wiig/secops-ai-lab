@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import time
-from correlation_engine import CorrelationEngine
-from llm_interpreter import LLMInterpreter, InferenceFailed
+from .correlation_engine import CorrelationEngine
+from engine.llm_interpreter import LLMInterpreter, InferenceFailed
 
 def run_simulation():
     print("========================================================")

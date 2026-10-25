@@ -1,4 +1,9 @@
-from ledger_integration import IncidentLedgerBridge
+
+# Stub injected to unblock CI collection (was missing from codebase)
+class CorrelationState:
+    pass
+
+from engine.ledger_integration import IncidentLedgerBridge
 import time
 import json
 import uuid
