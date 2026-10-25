@@ -1245,6 +1245,11 @@ def _handle_ast_defeat(original, file_path, issue, _rel_target):
         return _set_auto_fix_outcome(AutoFixOutcome.FAILED, False)
     return None
 
+def _handle_tdd_generation(baseline_tb, targets, issue, file_path, _rel_target):
+    if baseline_tb is not None:
+        print(f'       🔴 Baseline failure captured ({len(baseline_tb)} chars)')
+    return None
+
 def apply_auto_fix(file_path, issue, api_keys, advisory_fingerprint=None):
     _budget_state = AdvisoryAttemptState(
         advisory_id=str(file_path),
@@ -1344,8 +1349,9 @@ def apply_auto_fix(file_path, issue, api_keys, advisory_fingerprint=None):
                 "eligible for Local TDD validation."
             )
 
-    if baseline_tb is not None:
-        print(f"       🔴 Baseline failure captured ({len(baseline_tb)} chars)")
+    tdd_result = _handle_tdd_generation(baseline_tb, targets, issue, file_path, _rel_target)
+    if tdd_result is not None:
+        return tdd_result
 
     # 2. TDD SUB-AGENT
     print(f"       🧪 Spawning TDD Sub-Agent...")
