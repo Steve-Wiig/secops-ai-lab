@@ -1,3 +1,4 @@
+from __future__ import annotations
 import requests
 """Development-only Aider provider selection.
 
@@ -10,7 +11,6 @@ Trust boundary:
     - OpenRouter development is free-tier-only by default.
 """
 
-from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -164,7 +164,7 @@ class GeminiCatalog(ProviderCatalogABC):
             AiderProvider(
                 name="gemini",
                 model=env.get("AIDER_GEMINI_MODEL", DEFAULT_GEMINI_MODEL),
-                api_base="os.environ.get("LLM_API_BASE", "http://localhost:11434")",
+                api_base=os.environ.get("LLM_API_BASE", "http://localhost:11434"),
                 api_key_env="GEMINI_API_KEY",
             )
         )

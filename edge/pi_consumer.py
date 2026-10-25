@@ -211,7 +211,7 @@ def _run_inference(job: Dict[str, Any]) -> Tuple[Dict[str, Any], float]:
 
     start_time = time.time()
     try:
-        response = requests.post(OLLAMA_URL, timeout=30, json={
+        response = requests.post(OLLAMA_URL, json={
             "model": MODEL,
             "prompt": prompt,
             "stream": False,
