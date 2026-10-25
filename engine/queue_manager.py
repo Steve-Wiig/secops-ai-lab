@@ -14,6 +14,7 @@ import logging
 import sqlite3
 from typing import Optional
 from datetime import datetime, timezone
+from engine.audit_telemetry import AuditTelemetryWriter
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +108,7 @@ class TriageQueueManager:
         self.max_attempts: int = max_attempts
         self.emergency_depth: int = emergency_depth
         self._lease_modifier: str = f"+{self.lease_interval // 60} minutes"
+        self.telemetry = AuditTelemetryWriter()
         logger.info(
             "TriageQueueManager initialized with db_path=%s, lease_interval=%d, max_attempts=%d, emergency_depth=%d",
             db_path,
@@ -371,6 +373,7 @@ class TriageQueueManager:
         self.conn.commit()
         job_id = row[0]
         logger.info("Job %d claimed by worker %s", job_id, worker_id)
+        self.telemetry.log_mandatory_event("job_claimed", {"incident_id": str(job_id), "worker_id": worker_id})
         return job_id
 
     def heartbeat(self, job_id: int) -> None:
@@ -568,6 +571,7 @@ class TriageQueueManager:
         )
         self.conn.commit()
         logger.info("Job %d marked as %s", job_id, status)
+        self.telemetry.log_mandatory_event("job_completed", {"incident_id": str(job_id), "status": status})
 
 
 # --- Schema Migration Authority (Moved from worker) ---
