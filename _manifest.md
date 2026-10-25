@@ -1,9 +1,9 @@
 # SOC Autopilot - Build Manifest
 
-MASTER SHA256: (current HEAD: 0b9aed6)
-Full SHA: 0b9aed6a3afc73ef43c546a6d5fd5f22bf459900
+MASTER SHA256: (current HEAD: 9df64ee)
+Full SHA: 9df64ee4efa4ef4758b7025cab65224ebf531c4c
 Branch: master
-Generated: 2026-10-25T04:26:18Z
+Generated: 2026-10-25T18:03:15Z
 
 ## Architecture Version: v11.11
 - Shadow Canary (10-stage safety pipeline)
