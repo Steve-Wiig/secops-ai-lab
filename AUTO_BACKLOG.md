@@ -1,5 +1,5 @@
 # 🤖 Autonomous Backlog
-*Generated: 2026-10-12T02:50:54*
+*Generated: 2026-10-25T03:46:53*
 
 ## Instructions for Aider
 - Pick the **top unchecked** item below
@@ -9,26 +9,50 @@
 - Change `[ ]` to `[x]` when resolved
 - If unfixable, add to `dashboard_memory.db` fix_patterns and skip
 
-## 🔴 Prioritized Issues (282 found)
+## 🔴 Prioritized Issues (280 found)
+
+- [ ] **🚨 Test Import/Collection Error**
+  - Message: `ERROR engine/test_correlation.py`
+  - Source: `tests/`
+
+- [ ] **🚨 Test Import/Collection Error**
+  - Message: `ERROR tests/test_correlation_streaming.py`
+  - Source: `tests/`
+
+- [ ] **🚨 Test Import/Collection Error**
+  - Message: `ERROR tests/test_e2e_comprehensive.py`
+  - Source: `tests/`
+
+- [ ] **🚨 Test Import/Collection Error**
+  - Message: `ERROR tests/test_retention.py`
+  - Source: `tests/`
+
+- [ ] **🚨 Test Import/Collection Error**
+  - Message: `ERROR tests/test_writeback_authorization.py`
+  - Source: `tests/`
 
 - [ ] **🔴 Test Regression**
   - Message: `==================================== ERRORS ====================================`
   - Source: `tests/`
 
 - [ ] **🔴 Test Regression**
-  - Message: `_______ ERROR at setup of test_check_cmr_mount_raises_when_not_available _______`
+  - Message: `_________________ ERROR collecting engine/test_correlation.py __________________`
   - Source: `tests/`
 
 - [ ] **🔴 Test Regression**
-  - Message: `_________ ERROR at setup of test_check_cmr_mount_passes_when_available _________`
+  - Message: `_____________ ERROR collecting tests/test_correlation_streaming.py _____________`
   - Source: `tests/`
 
 - [ ] **🔴 Test Regression**
-  - Message: `ERROR tests/test_retention.py::test_check_cmr_mount_raises_when_not_available`
+  - Message: `_______________ ERROR collecting tests/test_e2e_comprehensive.py _______________`
   - Source: `tests/`
 
 - [ ] **🔴 Test Regression**
-  - Message: `ERROR tests/test_retention.py::test_check_cmr_mount_passes_when_available`
+  - Message: `___________________ ERROR collecting tests/test_retention.py ___________________`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `____________ ERROR collecting tests/test_writeback_authorization.py ____________`
   - Source: `tests/`
 
 - [ ] **🔴 Test Regression**
@@ -314,18 +338,6 @@
 - [ ] **🟡 Overnight Error**
   - Message: `messages. I'll proceed by extracting failure categories from the module's logic, assigning estimated frequencies based on the ~45% success rate, and identifying architectural debt from the code's desi`
   - Source: `llm_analysis_20261010_012402.md`
-
-- [ ] **🟡 Overnight Error**
-  - Message: `[unknown] engine/writeback/authorization.py: No validation that action is one of allowed values (NO_ACTION, ENRICH, ESCALATE, REVIEW_REQUIRED) or target is a known target. Invalid values silently accepted.`
-  - Source: `engine/writeback/authorization.py`
-
-- [ ] **🟡 Overnight Error**
-  - Message: `[unknown] engine/writeback/authorization.py: Parameter serialization logic duplicated in verify_parameters (lines 36-37) and create_authorization (lines 51-52). Risk of divergence causing verification failures.`
-  - Source: `engine/writeback/authorization.py`
-
-- [ ] **🟡 Overnight Error**
-  - Message: `[unknown] engine/writeback/so_cases.py: sanitize_input() allocates a 2048-character string ('x' * 2048) for every input dictionary, causing unnecessary memory pressure`
-  - Source: `engine/writeback/so_cases.py`
 
 - [ ] **🟡 Overnight Error**
   - Message: `[unknown] engine/writeback/so_cases.py: Imports (json, sys, hashlib, typing) placed after class definition instead of module top, violating PEP 8 and reducing readability`
@@ -670,26 +682,6 @@
 - [ ] **🟡 Overnight Failure**
   - Message: `on the final constraint check.`
   - Source: `llm_analysis_20261010_015001.md`
-
-- [ ] **🟡 Overnight Failure**
-  - Message: `[unknown] engine/writeback/authorization.py: signer field hardcoded to 'deterministic_policy_engine_v1'. Not configurable, making versioning/rotation difficult.`
-  - Source: `engine/writeback/authorization.py`
-
-- [ ] **🟡 Overnight Failure**
-  - Message: `[unknown] engine/writeback/authorization.py: json.dumps with sort_keys=True and separators=(',', ':') allocates new string on every verification. Acceptable for small params but could be optimized.`
-  - Source: `engine/writeback/authorization.py`
-
-- [ ] **🟡 Overnight Failure**
-  - Message: `[unknown] engine/writeback/pfsense_alias.py: Triggers hardcode actor string 'pfsense_alias_adapter' instead of using AUDIT_ACTOR constant; drift risk if constant changes`
-  - Source: `engine/writeback/pfsense_alias.py`
-
-- [ ] **🟡 Overnight Failure**
-  - Message: `[unknown] engine/writeback/pfsense_alias.py: Uses print() for operational output while main() configures logging; inconsistent observability`
-  - Source: `engine/writeback/pfsense_alias.py`
-
-- [ ] **🟡 Overnight Failure**
-  - Message: `[unknown] engine/writeback/pfsense_alias.py: rollback_plan() only prints to stdout; no return value limits programmatic use`
-  - Source: `engine/writeback/pfsense_alias.py`
 
 - [ ] **🟡 Overnight Failure**
   - Message: `[unknown] engine/writeback/so_cases.py: create_case() draft mode returns hardcoded 'DRAFT_ID_000' which is not realistic for testing and provides no variation`
