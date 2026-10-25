@@ -73,3 +73,5 @@ REVIEW_*.md
 ai_review/
 llm_review_packets/
 *.py.bak
+AUTO_BACKLOG.md
+overnight/improvement_ledger.jsonl
