@@ -1,5 +1,5 @@
 # 🤖 Autonomous Backlog
-*Generated: 2026-10-25T19:09:01*
+*Generated: 2026-10-25T19:31:27*
 
 ## Instructions for Aider
 - Pick the **top unchecked** item below
@@ -9,7 +9,111 @@
 - Change `[ ]` to `[x]` when resolved
 - If unfixable, add to `dashboard_memory.db` fix_patterns and skip
 
-## 🔴 Prioritized Issues (265 found)
+## 🔴 Prioritized Issues (291 found)
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/pipeline/test_aider_development_worker.py::test_empty_prompt_rejected`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/pipeline/test_api_budget_manager_atomic.py::test_reserve_call_atomically_consumes_budget`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/pipeline/test_api_budget_manager_atomic.py::test_reserve_call_is_persisted_for_new_manager`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/pipeline/test_api_budget_manager_atomic.py::test_gemini_uses_same_shared_authority`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/pipeline/test_api_budget_manager_atomic.py::test_reserve_call_rejects_when_budget_is_exhausted`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/pipeline/test_development_budget_broker.py::test_broker_reserves_shared_budget`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/pipeline/test_development_budget_broker.py::test_broker_supports_gemini_in_same_authority`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/pipeline/test_development_budget_broker.py::test_broker_rejects_invalid_requests`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/pipeline/test_development_budget_broker.py::test_broker_socket_is_private_and_removed_on_stop`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/pipeline/test_development_budget_broker.py::test_broker_rejects_unauthorized_provider`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/pipeline/test_development_budget_broker.py::test_broker_allows_only_pinned_provider_and_model`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/test_correlation_streaming.py::test_transitive_correlation - Ass...`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/test_correlation_streaming.py::test_transitive_correlation_merge`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/test_correlation_streaming.py::test_out_of_order_alerts - assert...`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/test_correlation_streaming.py::test_max_incident_size - assert 0...`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/test_correlation_streaming.py::test_unrelated_alerts - assert 0 ...`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/test_e2e_comprehensive.py::test_e2e_happy_path_full_boundary - a...`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/test_e2e_comprehensive.py::test_e2e_malformed_llm_response_fails_closed`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/test_e2e_comprehensive.py::test_e2e_unknown_llm_action_fails_closed`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/test_e2e_comprehensive.py::test_e2e_malicious_enrichment_encapsulated`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/test_e2e_comprehensive.py::test_e2e_duplicate_alerts_handled - a...`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/test_e2e_comprehensive.py::test_e2e_telemetry_failure_forces_review`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/test_e2e_comprehensive.py::test_e2e_out_of_order_correlation - a...`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/test_memory_store_defeat_identity.py::test_defeat_signature_is_unique`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/test_memory_store_events.py::test_append_record_preserves_events`
+  - Source: `tests/`
+
+- [ ] **🔴 Test Regression**
+  - Message: `FAILED tests/test_writeback_authorization.py::test_successful_bounded_writeback`
+  - Source: `tests/`
 
 - [ ] **🔴 Test Regression**
   - Message: `[unknown] memory/retention.py: Dead code: _archive_partition_worker function is defined but never called; execute_archive_plan uses its own inline wrapper`
