@@ -1250,6 +1250,32 @@ def _handle_tdd_generation(baseline_tb, targets, issue, file_path, _rel_target):
         print(f'       🔴 Baseline failure captured ({len(baseline_tb)} chars)')
     return None
 
+def _handle_missing_baseline(baseline_tb, targets, issue, file_path, _rel_target):
+    if baseline_tb is None:
+        category = issue.get('category', '').lower()
+        route = _classify_issue_for_routing(issue)
+        high_risk_signal = _has_high_risk_routing_signal(issue)
+        if high_risk_signal:
+            print(f"       ⚠️ Baseline passed; high-risk signal overrides stale classification for '{category}' advisory.")
+            _escalate_to_manual(file_path, issue, f'High-risk {category} advisory requires manual/Oracle review.')
+            _record_ledger(file_path, issue, 'ESCALATED', f'High-risk {category} advisory requires manual/Oracle review.')
+            return _set_auto_fix_outcome(AutoFixOutcome.ESCALATED, True)
+        if category in ['style', 'documentation', '']:
+            print('       ✅ Baseline tests passed. Stale advisory.')
+            _record_ledger(file_path, issue, 'STALE', 'Baseline passed')
+            return _set_auto_fix_outcome(AutoFixOutcome.STALE_HANDLED, True)
+        if route == 'REVIEW' and category not in FUNCTIONAL_CATEGORIES:
+            reason = f'Routing policy requires review for {category} advisory.'
+            print(f'       ⚠️ {reason}')
+            _escalate_to_manual(file_path, issue, reason)
+            _record_ledger(file_path, issue, 'ESCALATED', reason)
+            return _set_auto_fix_outcome(AutoFixOutcome.ESCALATED, True)
+        if category in FUNCTIONAL_CATEGORIES:
+            print(f"       🧪 Baseline passed; functional '{category}' advisory will be checked by TDD/stale path.")
+        else:
+            print(f"       🧪 Baseline passed; low-risk '{category}' advisory eligible for Local TDD validation.")
+    return None
+
 def apply_auto_fix(file_path, issue, api_keys, advisory_fingerprint=None):
     _budget_state = AdvisoryAttemptState(
         advisory_id=str(file_path),
@@ -1294,60 +1320,9 @@ def apply_auto_fix(file_path, issue, api_keys, advisory_fingerprint=None):
 
     # 1. RED-GREEN BASELINE
     baseline_tb = run_pytest_cached(targets)
-    if baseline_tb is None:
-        category = issue.get("category", "").lower()
-        route = _classify_issue_for_routing(issue)
-        high_risk_signal = _has_high_risk_routing_signal(issue)
-
-        # Explicit high-risk language ALWAYS overrides the functional stale
-        # shortcut. A passing baseline does not make security-sensitive advice
-        # safe to discard.
-        if high_risk_signal:
-            print(
-                f"       ⚠️ Baseline passed; high-risk signal overrides stale "
-                f"classification for '{category}' advisory."
-            )
-            _escalate_to_manual(
-                file_path,
-                issue,
-                f"High-risk {category} advisory requires manual/Oracle review.",
-            )
-            _record_ledger(
-                file_path,
-                issue,
-                "ESCALATED",
-                f"High-risk {category} advisory requires manual/Oracle review.",
-            )
-            return _set_auto_fix_outcome(AutoFixOutcome.ESCALATED, True)
-
-        # Truly non-functional/stale categories.
-        if category in ["style", "documentation", ""]:
-            print("       ✅ Baseline tests passed. Stale advisory.")
-            _record_ledger(file_path, issue, "STALE", "Baseline passed")
-            return _set_auto_fix_outcome(AutoFixOutcome.STALE_HANDLED, True)
-
-        # High-risk / ambiguous non-functional findings remain gated for review.
-        # Functional categories are allowed through to TDD generation so a
-        # generated regression test can prove whether the advisory is stale.
-        if route == "REVIEW" and category not in FUNCTIONAL_CATEGORIES:
-            reason = f"Routing policy requires review for {category} advisory."
-            print(f"       ⚠️ {reason}")
-            _escalate_to_manual(file_path, issue, reason)
-            _record_ledger(file_path, issue, "ESCALATED", reason)
-            return _set_auto_fix_outcome(AutoFixOutcome.ESCALATED, True)
-
-        if category in FUNCTIONAL_CATEGORIES:
-            print(
-                f"       🧪 Baseline passed; functional '{category}' advisory "
-                "will be checked by TDD/stale path."
-            )
-        else:
-            # LOW-RISK LOCAL_TDD findings continue through the existing
-            # red-phase / patch / canary safety pipeline below.
-            print(
-                f"       🧪 Baseline passed; low-risk '{category}' advisory "
-                "eligible for Local TDD validation."
-            )
+    missing_baseline_result = _handle_missing_baseline(baseline_tb, targets, issue, file_path, _rel_target)
+    if missing_baseline_result is not None:
+        return missing_baseline_result
 
     tdd_result = _handle_tdd_generation(baseline_tb, targets, issue, file_path, _rel_target)
     if tdd_result is not None:
