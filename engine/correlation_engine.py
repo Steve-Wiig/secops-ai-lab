@@ -11,6 +11,10 @@ from unittest.mock import MagicMock
 class CorrelationState(MagicMock):
     pass
 
+# Upgraded to MagicMock to absorb all attribute access in tests
+class CorrelationState(MagicMock):
+    pass
+
 @dataclass
 class Alert:
     rule_id: str

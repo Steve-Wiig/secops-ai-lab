@@ -1,5 +1,5 @@
 # 🤖 Autonomous Backlog
-*Generated: 2026-10-25T18:03:31*
+*Generated: 2026-10-25T18:35:38*
 
 ## Instructions for Aider
 - Pick the **top unchecked** item below
@@ -9,51 +9,7 @@
 - Change `[ ]` to `[x]` when resolved
 - If unfixable, add to `dashboard_memory.db` fix_patterns and skip
 
-## 🔴 Prioritized Issues (278 found)
-
-- [ ] **🚨 Test Import/Collection Error**
-  - Message: `ERROR engine/test_correlation.py`
-  - Source: `tests/`
-
-- [ ] **🚨 Test Import/Collection Error**
-  - Message: `ERROR tests/test_correlation_streaming.py`
-  - Source: `tests/`
-
-- [ ] **🚨 Test Import/Collection Error**
-  - Message: `ERROR tests/test_e2e_comprehensive.py`
-  - Source: `tests/`
-
-- [ ] **🚨 Test Import/Collection Error**
-  - Message: `ERROR tests/test_retention.py`
-  - Source: `tests/`
-
-- [ ] **🚨 Test Import/Collection Error**
-  - Message: `ERROR tests/test_writeback_authorization.py`
-  - Source: `tests/`
-
-- [ ] **🔴 Test Regression**
-  - Message: `==================================== ERRORS ====================================`
-  - Source: `tests/`
-
-- [ ] **🔴 Test Regression**
-  - Message: `_________________ ERROR collecting engine/test_correlation.py __________________`
-  - Source: `tests/`
-
-- [ ] **🔴 Test Regression**
-  - Message: `_____________ ERROR collecting tests/test_correlation_streaming.py _____________`
-  - Source: `tests/`
-
-- [ ] **🔴 Test Regression**
-  - Message: `_______________ ERROR collecting tests/test_e2e_comprehensive.py _______________`
-  - Source: `tests/`
-
-- [ ] **🔴 Test Regression**
-  - Message: `___________________ ERROR collecting tests/test_retention.py ___________________`
-  - Source: `tests/`
-
-- [ ] **🔴 Test Regression**
-  - Message: `____________ ERROR collecting tests/test_writeback_authorization.py ____________`
-  - Source: `tests/`
+## 🔴 Prioritized Issues (265 found)
 
 - [ ] **🔴 Test Regression**
   - Message: `[unknown] memory/retention.py: Dead code: _archive_partition_worker function is defined but never called; execute_archive_plan uses its own inline wrapper`
@@ -678,14 +634,6 @@
 - [ ] **🟡 Overnight Failure**
   - Message: `on the final constraint check.`
   - Source: `llm_analysis_20261010_015001.md`
-
-- [ ] **🟡 Overnight Failure**
-  - Message: `[unknown] engine/writeback/wazuh_proposals.py: Duplicate audit logging: SQLite triggers (audit_proposals_insert, audit_proposals_status_change) AND manual _queue_audit_entry() calls both write to audit_log. Doubles audit entries for submit/approve`
-  - Source: `engine/writeback/wazuh_proposals.py`
-
-- [ ] **🟡 Overnight Failure**
-  - Message: `[unknown] engine/writeback/wazuh_proposals.py: main() function is 93 lines with all command handling inline. Violates single responsibility, hard to test, difficult to extend with new commands`
-  - Source: `engine/writeback/wazuh_proposals.py`
 
 - [ ] **🟡 Overnight Failure**
   - Message: `[unknown] engine/writeback/wazuh_proposals.py: _load_config() validates env vars but prints warnings to stderr instead of using logging module. Inconsistent with production logging practices`
