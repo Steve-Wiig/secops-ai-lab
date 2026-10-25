@@ -15,7 +15,12 @@ from uuid import UUID, uuid4
 
 from engine.deterministic_dedup import AlertCluster
 from engine.dry_run_executor import ActionRequest, SimulationResult, simulate_action
+from engine.audit_telemetry import AuditTelemetryWriter
 
+
+
+# Audit telemetry writer for this module
+telemetry = AuditTelemetryWriter()
 
 class InvestigationState(str, Enum):
     """Lifecycle states of an investigation, in roughly chronological order."""
@@ -144,6 +149,7 @@ def run_investigation(
     context = InvestigationContext(cluster=cluster, budget=budget or InvestigationBudget())
 
     context.state = InvestigationState.NORMALIZED
+    telemetry.log_mandatory_event("investigation_started", {"incident_id": "investigation_run", "status": "started"})
     context.state = InvestigationState.INVESTIGATING
 
     while context.state == InvestigationState.INVESTIGATING:

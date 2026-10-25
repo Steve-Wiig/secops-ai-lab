@@ -26,6 +26,11 @@ from engine.strict_queue_transitions import (
 )
 from engine.trust_boundary import fence_payload_for_llm, scan_for_injection
 import threading
+from engine.audit_telemetry import AuditTelemetryWriter
+
+
+# Audit telemetry writer for this module
+telemetry = AuditTelemetryWriter()
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +176,7 @@ def emit_heartbeat(conn, status="idle"):
         LAST_HEARTBEAT = now
 
 def run_worker(config: WorkerConfig) -> None:
+    telemetry.log_mandatory_event("slm_worker_started", {"incident_id": "slm_worker_main", "status": "started"})
     conn = get_db(config.db)
     queue_manager = TriageQueueManager(db_path=config.db, lease_interval=config.lease, max_attempts=config.max_retries)
     # Share the connection to ensure we're using the same DB instance
