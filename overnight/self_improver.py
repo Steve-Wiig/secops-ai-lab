@@ -1223,6 +1223,23 @@ def get_last_auto_fix_outcome():
     return _AUTO_FIX_LAST_OUTCOME
 
 
+def _handle_protected_kernel(rel_target, file_path, issue):
+    if is_protected(rel_target):
+        print(f"       🛡️ PROTECTED KERNEL: {rel_target} is not writable by the autonomous path.")
+        _escalate_to_manual(
+            file_path,
+            issue,
+            f"Protected kernel: {rel_target}",
+        )
+        _record_ledger(
+            file_path,
+            issue,
+            "ESCALATED",
+            f"Protected kernel: {rel_target}",
+        )
+        return _set_auto_fix_outcome(AutoFixOutcome.ESCALATED, True)
+    return None
+
 def apply_auto_fix(file_path, issue, api_keys, advisory_fingerprint=None):
     _budget_state = AdvisoryAttemptState(
         advisory_id=str(file_path),
@@ -1254,20 +1271,9 @@ def apply_auto_fix(file_path, issue, api_keys, advisory_fingerprint=None):
         print("❌ File path is outside repository root, aborting")
         return _set_auto_fix_outcome(AutoFixOutcome.FAILED, False)
 
-    if is_protected(_rel_target):
-        print(f"       🛡️ PROTECTED KERNEL: {_rel_target} is not writable by the autonomous path.")
-        _escalate_to_manual(
-            file_path,
-            issue,
-            f"Protected kernel: {_rel_target}",
-        )
-        _record_ledger(
-            file_path,
-            issue,
-            "ESCALATED",
-            f"Protected kernel: {_rel_target}",
-        )
-        return _set_auto_fix_outcome(AutoFixOutcome.ESCALATED, True)
+    protected_result = _handle_protected_kernel(_rel_target, file_path, issue)
+    if protected_result is not None:
+        return protected_result
 
     if is_ast_defeated(original): return _set_auto_fix_outcome(AutoFixOutcome.FAILED, False)
     if issue.get('category', '').lower() in ['style', 'documentation']: return _set_auto_fix_outcome(AutoFixOutcome.FAILED, False)
