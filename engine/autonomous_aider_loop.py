@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-ENTERPRISE AUTONOMOUS AIDER LOOP (v2)
-Hardened against Git Hook interference and Pytest timeouts.
+ENTERPRISE AUTONOMOUS AIDER LOOP (v3 - Traceback Engine)
+Now captures actual Pytest tracebacks to give Aider the exact root cause.
 """
 import subprocess
 import re
@@ -10,15 +10,14 @@ import time
 import hashlib
 from pathlib import Path
 
-# --- CONFIGURATION & CIRCUIT BREAKERS ---
+# --- CONFIGURATION ---
 BACKLOG = Path("AUTO_BACKLOG.md")
 STATE_FILE = Path("engine/agent_state.json")
-MAX_TASKS_PER_RUN = 10        # Hard stop after 10 tasks to prevent runaway loops
-MAX_CONSECUTIVE_FAILS = 3     # Kill switch: if it fails 3 times in a row, abort run
-MAX_AIDER_TIMEOUT = 300       # 5 minutes max per Aider execution
-VERIFY_TIMEOUT = 120          # 2 minutes max for Pytest/Quality Gate
+MAX_TASKS_PER_RUN = 10
+MAX_CONSECUTIVE_FAILS = 3
+MAX_AIDER_TIMEOUT = 300
+VERIFY_TIMEOUT = 120
 
-# --- STATE MANAGEMENT ---
 def load_state():
     if STATE_FILE.exists():
         return json.loads(STATE_FILE.read_text())
@@ -31,7 +30,6 @@ def hash_task(task_title, files):
     raw = f"{task_title}:{','.join(sorted(files))}"
     return hashlib.md5(raw.encode()).hexdigest()
 
-# --- CORE FUNCTIONS ---
 def get_next_task(state):
     if not BACKLOG.exists(): return None
     content = BACKLOG.read_text()
@@ -51,18 +49,36 @@ def get_next_task(state):
         return {"title": title, "error": error, "files": target_files, "hash": task_hash, "raw_match": match.group(0)}
     return None
 
-def run_aider(task):
+def get_pytest_context(files):
+    """Runs pytest on the target files and extracts the actual traceback."""
+    print("🔍 Capturing live Pytest traceback for context...")
+    try:
+        result = subprocess.run(
+            ["pytest"] + files + ["--tb=short", "-q", "--timeout=10"],
+            capture_output=True, text=True, timeout=60
+        )
+        # Extract just the failure section to keep context window small
+        output = result.stdout + result.stderr
+        if "FAILURES" in output:
+            return output.split("FAILURES")[1][:2000] # Truncate to 2000 chars
+        return output[:2000]
+    except Exception:
+        return "Could not capture live traceback."
+
+def run_aider(task, traceback):
     prompt = f"""
-    I need you to fix a CI failure in this codebase.
+    I need you to fix a bug in this codebase.
     
-    ERROR CONTEXT:
+    BACKLOG WARNING:
     {task['error']}
     
+    LIVE PYTEST TRACEBACK:
+    {traceback}
+    
     INSTRUCTIONS:
-    1. Analyze the provided files to find the root cause of the error.
-    2. Apply the minimal, surgical fix required to resolve the error.
-    3. Do NOT refactor, rename variables, or change any unrelated code.
-    4. Ensure all Python syntax is perfectly valid.
+    1. Read the traceback to find the exact line causing the failure.
+    2. Apply the minimal, surgical fix to resolve the error.
+    3. Do NOT refactor unrelated code. Ensure syntax is perfectly valid.
     """
     
     cmd = ["aider", "--yes", "--message", prompt] + task["files"]
@@ -95,7 +111,7 @@ def verify_fix():
         return False, "Pytest Timeout"
 
 def main():
-    print("🚀 Starting Enterprise Autonomous Aider Loop (v2)...")
+    print("🚀 Starting Enterprise Autonomous Aider Loop (v3 - Traceback Engine)...")
     state = load_state()
     
     tasks_run_this_session = 0
@@ -113,12 +129,14 @@ def main():
         print(f"\n🎯 Target: {task['title']}")
         tasks_run_this_session += 1
         
-        # 1. Git Snapshot (Bypassing hooks with -n to prevent backlog scanner interference)
+        # 1. Git Snapshot
         subprocess.run(["git", "add", "-A"])
         subprocess.run(["git", "commit", "-n", "-m", f"snapshot: pre-fix {task['title']}"], capture_output=True)
         
-        # 2. Execute & Verify
-        aider_ok, aider_msg = run_aider(task)
+        # 2. Gather Context & Execute
+        traceback = get_pytest_context(task["files"])
+        aider_ok, aider_msg = run_aider(task, traceback)
+        
         if aider_ok:
             tests_pass, verify_msg = verify_fix()
             if tests_pass:
