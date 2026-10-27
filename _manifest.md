@@ -1,7 +1,7 @@
 # SOC Autopilot - Build Manifest
 
-MASTER SHA256: (current HEAD: 0df8096)
-Full SHA: 0df8096e2ee1a800edd70b6d20673ffd11a8708a
+MASTER SHA256: (current HEAD: 0c04105)
+Full SHA: 0c0410518bd38f53b8b26d603e6a1e693aaca9ed
 Branch: master
 Generated: 2026-10-27T00:34:14Z
 
