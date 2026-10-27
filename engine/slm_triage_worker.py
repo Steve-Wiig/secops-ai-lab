@@ -308,7 +308,7 @@ def run_worker(config: WorkerConfig) -> None:
             decision_id = f"DEC-{job_id}-{int(time.time())}"
 
             conn.execute("INSERT INTO verdicts (job_id, result, processed_at) VALUES (?, ?, ?)",
-                (job_id, json.dumps({"recommendation_id": recommendation_id, "decision_id": decision_id, "outcome": decision_outcome, "envelope": recommendation_envelope.model_dump(mode='json')}), datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')))
+                (job_id, json.dumps({"recommendation_id": recommendation_id, "decision_id": decision_id, "outcome": decision_outcome.model_dump() if hasattr(decision_outcome, "model_dump") else decision_outcome, "envelope": recommendation_envelope.model_dump(mode='json')}), datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')))
             transition_queue_state(conn, job_id, "completed")
             conn.commit()
 
