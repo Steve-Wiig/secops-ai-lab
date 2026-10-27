@@ -53,7 +53,37 @@ def setup_db():
         job_id TEXT NOT NULL, result TEXT NOT NULL, processed_at TEXT NOT NULL
     )""")
 
-    alert = json.dumps({"event_id": "EVE-999", "rule": {"description": "PowerShell encoded command detected"}})
+    # Wrap the alert in a valid EventEnvelope
+    import hashlib
+    from datetime import datetime, timezone
+    from uuid import uuid4
+    
+    raw_alert = {
+        "rule": {"description": "PowerShell encoded command detected"},
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "srcip": "192.168.1.10"
+    }
+    alert_json = json.dumps(raw_alert, sort_keys=True)
+    payload_hash = hashlib.sha256(alert_json.encode()).hexdigest()
+    
+    envelope = {
+        "event_id": str(uuid4()),
+        "source": "wazuh",
+        "received_at": datetime.now(timezone.utc).isoformat(),
+        "schema_version": "1.0",
+        "collector_version": "1.0.0",
+        "transform_version": "1.0.0",
+        "original_payload_hash": payload_hash,
+        "normalized_payload_hash": payload_hash,
+        "trust_labels": {
+            "sanitized": True,
+            "untrusted_content": False,
+            "provenance_verified": True
+        },
+        "payload": raw_alert
+    }
+    
+    alert = json.dumps(envelope)
     conn.execute("""
         INSERT INTO triage_queue (payload, payload_ref, status, priority, severity, created_at, attempts)
         VALUES (?, ?, 'pending', 5, 'MEDIUM', datetime('now'), 0)
