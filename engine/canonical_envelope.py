@@ -63,7 +63,7 @@ class EventEnvelope(BaseModel):
     rejected at the boundary rather than silently propagated.
     """
 
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config = ConfigDict(extra="forbid")
 
     event_id: UUID = Field(
         default_factory=uuid4,
