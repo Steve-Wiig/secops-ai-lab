@@ -77,6 +77,20 @@ class EventEnvelope(BaseModel):
         description="UTC timestamp when this envelope was received by the pipeline.",
     )
 
+    # Accept string representations for JSON round-trip
+    @classmethod
+    def __get_validators__(cls):
+        yield cls.validate_types
+
+    @classmethod
+    def validate_types(cls, v):
+        if isinstance(v, dict):
+            if 'event_id' in v and isinstance(v['event_id'], str):
+                v['event_id'] = UUID(v['event_id'])
+            if 'received_at' in v and isinstance(v['received_at'], str):
+                v['received_at'] = datetime.fromisoformat(v['received_at'].replace('Z', '+00:00'))
+        return v
+
     schema_version: Literal["1.0"] = Field(
         default="1.0",
         description="Version of the canonical envelope schema.",
