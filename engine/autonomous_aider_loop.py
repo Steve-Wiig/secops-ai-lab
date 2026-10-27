@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-ENTERPRISE AUTONOMOUS AIDER LOOP (v4 - Targeted Judge)
+ENTERPRISE AUTONOMOUS AIDER LOOP (v5 - Auto-Squash)
+Features: Targeted Judge + Built-in Git Auto-Squash to prevent history spam.
 """
 import subprocess, re, json, time, hashlib
 from pathlib import Path
@@ -68,7 +69,12 @@ def verify_fix(task):
     except: return False, "Timeout"
 
 def main():
+    print("🚀 Starting Enterprise Autonomous Aider Loop (v5 - Auto-Squash)...")
     state = load_state()
+    
+    # 🧠 V5 FEATURE: Record the starting hash for the Auto-Squash
+    session_start = subprocess.check_output(["git", "rev-parse", "HEAD"]).decode().strip()
+    
     tasks_run = 0
     while tasks_run < MAX_TASKS_PER_RUN:
         if state["consecutive_failures"] >= MAX_CONSECUTIVE_FAILS:
@@ -104,6 +110,14 @@ def main():
         state["consecutive_failures"] += 1
         save_state(state)
         time.sleep(5)
+        
+    # 🗜️ V5 FEATURE: AUTO-SQUASH
+    if state["tasks_completed"] > 0:
+        print(f"\n🗜️ SQUASHING: Compressing {state['tasks_completed']} fixes into a single clean commit...")
+        subprocess.run(["git", "reset", "--soft", session_start])
+        subprocess.run(["git", "add", "-A"])
+        subprocess.run(["git", "commit", "-n", "-m", f"feat(autonomous): batch resolved {state['tasks_completed']} tasks"])
+        
     print(f"\n🏁 Run complete. Tasks completed: {state['tasks_completed']}")
     save_state(state)
 
