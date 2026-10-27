@@ -118,16 +118,8 @@ class RecommendationEnvelope(BaseModel):
     """
 
     recommendation_id: str
-    event_id: str = Field(
-        description="Event ID this recommendation applies to.",
-    )
+    event_id: str
 
-    @field_validator("event_id", mode="before")
-    @classmethod
-    def _coerce_uuid_to_str(cls, v):
-        if hasattr(v, "hex"):  # it's a UUID object
-            return str(v)
-        return str(v) if v is not None else v
     envelope_schema_version: str = Field(default="1.0")
     recommendation_schema_version: str
     model_id: str

@@ -227,7 +227,7 @@ def run_worker(config: WorkerConfig) -> None:
                 raw_dict = json.loads(payload) if isinstance(payload, str) else payload
                 event_envelope = EventEnvelope(**raw_dict)
                 payload_dict = getattr(event_envelope, 'payload', raw_dict)
-                true_event_id = getattr(event_envelope, 'event_id', str(job_id))
+                true_event_id = str(getattr(event_envelope, 'event_id', str(job_id)))
             except Exception as env_err:
                 logger.error(f"Invalid EventEnvelope for job {job_id}: {env_err}")
                 transition_queue_state(conn, job_id, "failed", "INVALID_ENVELOPE")
