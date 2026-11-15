@@ -1,0 +1,10 @@
+repos:
+  - repo: local
+    hooks:
+      - id: secret-scan
+        name: Pre-commit Secret Scan
+        entry: python scripts/pre_commit_secret_scan.py
+        language: system
+        types: [python]
+        stages: [commit]
+        verbose: true

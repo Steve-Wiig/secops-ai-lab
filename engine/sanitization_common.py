@@ -13,6 +13,8 @@ No new dependencies beyond stdlib.
 
 from __future__ import annotations
 
+import re
+from functools import lru_cache
 from typing import Dict, TypedDict
 
 
@@ -66,4 +68,59 @@ REGEX_RULES: Dict[str, str] = {
     for name, info in SECRET_PATTERNS.items()
 }
 
-__all__ = ["SECRET_PATTERNS", "REGEX_RULES", "SecretPattern"]
+# Cached compiled pattern — keyed on the frozenset of pattern names so that
+# adding/reloading patterns invalidates the cache via cache_clear().
+@lru_cache(maxsize=1)
+def _compile_cached_patterns(pattern_names_key: str) -> re.Pattern[str]:
+    """Compile all SECRET_PATTERNS into a single combined regex (cached).
+
+    The cache key is a comma-separated sorted string of pattern names.
+    Call :func:`reload_allowlist` or :func:`add_pattern` to invalidate
+    this cache when patterns change at runtime.
+
+    Args:
+        pattern_names_key: Comma-separated sorted pattern names (cache key only).
+
+    Returns:
+        A compiled regex matching any registered secret pattern.
+    """
+    patterns = [
+        SECRET_PATTERNS[name]["pattern"]
+        for name in sorted(SECRET_PATTERNS)
+        if name in pattern_names_key.split(",")
+    ]
+    if not patterns:
+        return re.compile(r"(?!x)x")  # never matches
+    return re.compile("|".join(f"(?:{p})" for p in patterns))
+
+
+def reload_allowlist() -> None:
+    """Reload and recompile allowlist patterns from SECRET_PATTERNS.
+
+    Call this after modifying SECRET_PATTERNS at runtime to invalidate
+    the compiled-pattern cache so new patterns take effect immediately.
+    """
+    _compile_cached_patterns.cache_clear()
+
+
+def add_pattern(key: str, pattern: str, redaction_type: str = "full") -> None:
+    """Add a new secret pattern and invalidate the compiled cache.
+
+    Args:
+        key: Unique identifier for the pattern.
+        pattern: Regex pattern string.
+        redaction_type: Either "full" or "group" (default: "full").
+
+    Raises:
+        ValueError: If key already exists or redaction_type is invalid.
+    """
+    if key in SECRET_PATTERNS:
+        raise ValueError(f"Pattern '{key}' already exists. Use update pattern instead.")
+    if redaction_type not in ("full", "group"):
+        raise ValueError("redaction_type must be 'full' or 'group'")
+    SECRET_PATTERNS[key] = {"pattern": pattern, "redaction_type": redaction_type}
+    REGEX_RULES[key] = pattern
+    _compile_cached_patterns.cache_clear()
+
+
+__all__ = ["SECRET_PATTERNS", "REGEX_RULES", "SecretPattern", "reload_allowlist", "add_pattern"]

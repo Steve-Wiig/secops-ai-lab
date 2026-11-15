@@ -8,6 +8,9 @@ fails closed whenever the catalog cannot be verified.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -33,6 +36,7 @@ class _NoAuthRedirectHandler(HTTPRedirectHandler):
         return new_request
 
 FREE_ONLY_ENV = "SOC_AUTOPILOT_DEVELOPMENT_FREE_ONLY"
+CACHE_HMAC_KEY_ENV = "SOC_OPENROUTER_CACHE_HMAC_KEY"
 CACHE_PATH = Path("runtime/openrouter_model_catalog.json")
 DEFAULT_CACHE_TTL_SECONDS = 900
 
@@ -142,20 +146,73 @@ def fetch_catalog(
     return data
 
 
+def _get_hmac_key() -> bytes | None:
+    """Retrieve and decode the HMAC key from the environment.
+
+    Returns the raw 32-byte key if SOC_OPENROUTER_CACHE_HMAC_KEY is set
+    and valid base64, otherwise None (fail-open for development).
+    """
+    key_b64 = os.environ.get(CACHE_HMAC_KEY_ENV)
+    if not key_b64:
+        return None
+    try:
+        return base64.b64decode(key_b64)
+    except Exception:
+        logger.warning(
+            "Invalid base64 in %s — cache HMAC verification will be skipped",
+            CACHE_HMAC_KEY_ENV,
+        )
+        return None
+
+
+def _compute_hmac(payload_bytes: bytes, key: bytes) -> str:
+    """Compute HMAC-SHA256 signature for cache payload bytes."""
+    return hmac.new(key, payload_bytes, hashlib.sha256).hexdigest()
+
+
+def _verify_hmac(payload_bytes: bytes, key: bytes, expected_sig: str) -> bool:
+    """Constant-time comparison of computed vs expected HMAC signature."""
+    actual_sig = _compute_hmac(payload_bytes, key)
+    return hmac.compare_digest(actual_sig, expected_sig)
+
+
 def write_cache(models: list[JsonDict], *, path: Path = CACHE_PATH) -> None:
-    """Persist the catalog to disk, atomically, with a fetch timestamp."""
+    """Persist the catalog to disk, atomically, with HMAC signature sidecar.
+
+    The payload is written to a temporary file then atomically replaced.
+    If SOC_OPENROUTER_CACHE_HMAC_KEY is set, an HMAC-SHA256 signature is
+    computed over the payload bytes and written to a sidecar ``.sig`` file.
+    If the key is missing, a warning is logged and verification is skipped
+    (fail-open for development).
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
 
     payload = {
         "fetched_at": int(time.time()),
         "models": models,
     }
+    payload_bytes = (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode()
+
+    key = _get_hmac_key()
+    signature = None
+    if key:
+        signature = _compute_hmac(payload_bytes, key)
+    else:
+        logger.warning(
+            "%s not set — cache HMAC verification disabled (fail-open). "
+            "Set this env var in production to prevent cache poisoning.",
+            CACHE_HMAC_KEY_ENV,
+        )
 
     temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n"
-    )
+    temporary.write_bytes(payload_bytes)
     temporary.replace(path)
+
+    if signature:
+        sig_path = path.with_suffix(path.suffix + ".sig")
+        sig_temporary = sig_path.with_suffix(sig_path.suffix + ".tmp")
+        sig_temporary.write_text(signature + "\n")
+        sig_temporary.replace(sig_path)
 
 
 def read_cache(
@@ -165,11 +222,40 @@ def read_cache(
 ) -> list[JsonDict] | None:
     """Read the cached catalog if present and not older than allowed.
 
+    If SOC_OPENROUTER_CACHE_HMAC_KEY is set, verifies the HMAC-SHA256
+    signature from the sidecar ``.sig`` file before returning data.
+    Rejects on signature mismatch or missing sidecar file.
+
     Returns None on any missing, malformed, or stale cache so callers
     can transparently fall back to a live fetch.
     """
     try:
-        payload = json.loads(path.read_text())
+        payload_bytes = path.read_bytes()
+        payload = json.loads(payload_bytes)
+
+        # Verify HMAC if key is configured
+        key = _get_hmac_key()
+        if key:
+            sig_path = path.with_suffix(path.suffix + ".sig")
+            if not sig_path.exists():
+                logger.warning(
+                    "Cache signature sidecar %s missing — rejecting cache",
+                    sig_path,
+                )
+                return None
+            expected_sig = sig_path.read_text().strip()
+            if not _verify_hmac(payload_bytes, key, expected_sig):
+                logger.warning(
+                    "Catalog cache HMAC verification failed — ignoring cache"
+                )
+                return None
+        else:
+            logger.warning(
+                "%s not set — cache HMAC verification skipped (fail-open). "
+                "Set this env var in production to prevent cache poisoning.",
+                CACHE_HMAC_KEY_ENV,
+            )
+
         fetched_at = int(payload["fetched_at"])
         models = payload["models"]
 

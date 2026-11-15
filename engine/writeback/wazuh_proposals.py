@@ -150,28 +150,32 @@ def _close_connection() -> None:
 
 
 def _flush_audit_batch() -> None:
-    """Flush accumulated audit log entries to database."""
+    """Flush accumulated audit log entries to database.
+
+    On success, the flush timer is cancelled to prevent unnecessary
+    rescheduling. On failure, entries are re-queued up to their
+    per-entry max_retries limit; exhausted entries go to the dead-letter queue.
+    """
     global _audit_batch, _audit_flush_timer, _dead_letter_queue
     with _audit_batch_lock:
         if not _audit_batch:
             return
         batch = _audit_batch[:]
         _audit_batch.clear()
-    
+
     if not batch:
         return
-    
+
     # Generate single timestamp for this flush cycle
     flush_timestamp = datetime.now(timezone.utc)
-    
+
     # Prepare batch for insertion with unified timestamp
     insert_batch = []
     for entry in batch:
-        # entry: (proposal_id, action, old_status, new_status, changed_by, changed_at, retry_count)
-        # Replace timestamp with flush_timestamp for batch efficiency
+        # entry: (proposal_id, action, old_status, new_status, changed_by, changed_at, retry_count, max_retries)
         insert_entry = entry[:5] + (flush_timestamp,)
         insert_batch.append(insert_entry)
-    
+
     try:
         conn = _get_connection()
         cursor = conn.cursor()
@@ -180,33 +184,38 @@ def _flush_audit_batch() -> None:
             insert_batch
         )
         conn.commit()
+        # Success: cancel the flush timer — no pending flush needed
+        if _audit_flush_timer is not None:
+            _audit_flush_timer.cancel()
+            _audit_flush_timer = None
     except sqlite3.Error:
         # On failure, increment retry count and re-queue entries that haven't exceeded max retries
         # Move entries that exceeded max retries to dead-letter queue
         retry_batch = []
         dead_letter_entries = []
         for entry in batch:
-            # entry format: (proposal_id, action, old_status, new_status, changed_by, changed_at, retry_count)
+            # entry format: (..., retry_count, max_retries)
             retry_count = entry[6] if len(entry) > 6 else 0
-            if retry_count < _AUDIT_MAX_RETRIES:
+            entry_max_retries = entry[7] if len(entry) > 7 else _AUDIT_MAX_RETRIES
+            if retry_count < entry_max_retries:
                 # Re-queue with incremented retry count, using flush_timestamp
-                retry_entry = entry[:5] + (flush_timestamp, retry_count + 1)
+                retry_entry = entry[:5] + (flush_timestamp, retry_count + 1, entry_max_retries)
                 retry_batch.append(retry_entry)
             else:
                 dead_letter_entries.append(entry)
-        
+
         with _audit_batch_lock:
             # Prepend retry batch so they're tried first, but with backoff via timer
             _audit_batch = retry_batch + _audit_batch
-        
+
         if dead_letter_entries:
             with _dead_letter_lock:
                 _dead_letter_queue.extend(dead_letter_entries)
             # Log dead-letter entries to stderr for visibility
             for entry in dead_letter_entries:
-                print(f"DEAD-LETTER: Audit entry failed after {_AUDIT_MAX_RETRIES} retries: {entry}", file=sys.stderr)
+                print(f"DEAD-LETTER: Audit entry failed after {entry[7] if len(entry) > 7 else _AUDIT_MAX_RETRIES} retries: {entry}", file=sys.stderr)
     finally:
-        if _batch_mode_enabled:
+        if _batch_mode_enabled and _audit_flush_timer is None:
             _schedule_audit_flush()
 
 def _schedule_audit_flush() -> None:
@@ -220,12 +229,21 @@ def _schedule_audit_flush() -> None:
 
 
 def _queue_audit_entry(proposal_id: int, action: str, old_status: Optional[str], 
-                       new_status: str, changed_by: str) -> None:
-    """Queue an audit entry for batch writing."""
+                       new_status: str, changed_by: str, max_retries: int = 3) -> None:
+    """Queue an audit entry for batch writing.
+
+    Args:
+        proposal_id: The proposal ID being audited.
+        action: The action taken (SUBMIT, APPROVE, REJECT, etc.).
+        old_status: Previous status (None for new proposals).
+        new_status: New status after the action.
+        changed_by: Identifier of the user/system making the change.
+        max_retries: Maximum number of retry attempts on flush failure (default: 3).
+    """
     if not _batch_mode_enabled:
         return
-    # Entry format: (proposal_id, action, old_status, new_status, changed_by, changed_at, retry_count)
-    entry = (proposal_id, action, old_status, new_status, changed_by, datetime.now(timezone.utc), 0)
+    # Entry format: (proposal_id, action, old_status, new_status, changed_by, changed_at, retry_count, max_retries)
+    entry = (proposal_id, action, old_status, new_status, changed_by, datetime.now(timezone.utc), 0, max_retries)
     with _audit_batch_lock:
         _audit_batch.append(entry)
         if len(_audit_batch) >= _AUDIT_BATCH_SIZE:

@@ -17,6 +17,8 @@ from urllib.request import Request, urlopen
 from engine.errors import SocAutopilotError
 from engine.observability import HealthStatus, get_correlation_id, logger as obs_logger
 
+logger = logging.getLogger(__name__)
+
 # Matches a minimal JSON voting object {"approve": true/false} —
 # intentionally strict to avoid matching across nested braces or
 # multiple JSON objects in model output. Fallback below handles
