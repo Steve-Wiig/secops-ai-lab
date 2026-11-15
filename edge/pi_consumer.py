@@ -12,9 +12,12 @@ SOC_ALLOW_UNAUTHENTICATED_REDIS=1 to allow Redis without a password.
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import time
+
+logger = logging.getLogger(__name__)
 from typing import Any, Dict, Optional, Tuple
 
 import redis
@@ -47,7 +50,8 @@ def dynamic_thermal_pace() -> float:
         else:
             return 1.0     # Normal pace
     except Exception:
-        return 2.0         # Fallback to original static sleep if sysfs is unavailable
+            logger.exception("pi_consumer_sleep_interval_failed")
+            return 2.0         # Fallback to original static sleep if sysfs is unavailable
 
 
 def build_neutral_prompt(job_data: Dict[str, Any]) -> str:
@@ -102,7 +106,8 @@ def parse_strict_json(response: str) -> Dict[str, Any]:
     try:
         return json.loads(text)
     except Exception:
-        return {"approved": False, "reason": "Pi model returned invalid JSON"}
+            logger.exception("pi_consumer_json_parse_failed")
+            return {"approved": False, "reason": "Pi model returned invalid JSON"}
 
 
 def _verify_patch_integrity(patch: str) -> str:

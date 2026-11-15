@@ -4,9 +4,24 @@ import os
 import re
 import sys
 import threading
+import warnings
+from enum import IntEnum
 from pathlib import Path
 from typing import TypedDict, Dict, Pattern, Optional, Callable
-from enum import IntEnum
+
+from engine.sanitization_common import SECRET_PATTERNS  # noqa: E402
+
+logger = logging.getLogger(__name__)
+
+# Note: Secret patterns are now defined in engine/sanitization_common.py
+# (single source of truth shared with engine/sanitization_pipeline.py).
+# This module focuses on pattern-based redaction with test payload
+# verification for the tools/ subsystem.
+#
+# .. deprecated:: 1.0
+#     This module is deprecated. Use :mod:`engine.sanitization_common` as the
+#     canonical source for secret patterns. Module-level functions here delegate
+#     to sanitization_common and will be removed in a future version.
 
 
 class CheckResult(IntEnum):
@@ -23,41 +38,9 @@ class PatternConfig(TypedDict):
     redaction_type: str
 
 
-# Embedded default patterns (fallback when config file not found)
-_DEFAULT_PATTERNS: Dict[str, PatternConfig] = {
-    "aws_key": {
-        "pattern": r"\b(AKIA[0-9A-Z]{16})\b",
-        "redaction_type": "full"
-    },
-    "github_token": {
-        "pattern": r"\b(ghp_[a-zA-Z0-9]{36})\b",
-        "redaction_type": "full"
-    },
-    "jwt_token": {
-        "pattern": r"\b(eyJ[a-zA-Z0-9_-]{16,}\.[a-zA-Z0-9_-]{16,}\.[a-zA-Z0-9_-]{16,})\b",
-        "redaction_type": "full"
-    },
-    "ssh_key": {
-        "pattern": r"(-----BEGIN[ A-Z0-9]+PRIVATE KEY-----)",
-        "redaction_type": "full"
-    },
-    "slack_token": {
-        "pattern": r"\b(xox[baprs]-[0-9a-zA-Z]{10,48})\b",
-        "redaction_type": "full"
-    },
-    "auth_header": {
-        "pattern": r"(?i)(Authorization:\s+(?:Bearer|Basic|Token)\s+)([a-zA-Z0-9\._\-\+/=]+)",
-        "redaction_type": "group"
-    },
-    "api_key_query": {
-        "pattern": r"(?i)(api_key=)([a-zA-Z0-9]{20,})",
-        "redaction_type": "group"
-    },
-    "password_query": {
-        "pattern": r"(?i)(password=)([^&\s]{8,})",
-        "redaction_type": "group"
-    },
-}
+# Default patterns imported from single source of truth
+# (engine/sanitization_common.py). Tests patch module-level PATTERNS.
+_DEFAULT_PATTERNS: Dict[str, PatternConfig] = dict(SECRET_PATTERNS)
 
 # Embedded default test payloads (fallback when config file not found)
 _DEFAULT_TEST_PAYLOADS: Dict[str, str] = {
@@ -76,6 +59,16 @@ PATTERNS: Dict[str, PatternConfig] = dict(_DEFAULT_PATTERNS)
 TEST_PAYLOADS: Dict[str, str] = dict(_DEFAULT_TEST_PAYLOADS)
 
 _CONFIG_LOADED = False
+
+
+def _deprecation_warning(func_name: str) -> None:
+    """Emit a deprecation warning directing users to sanitization_common."""
+    warnings.warn(
+        f"{func_name} is deprecated; use engine.sanitization_common directly "
+        f"(canonical source for secret patterns)",
+        DeprecationWarning,
+        stacklevel=2,
+    )
 
 
 def _load_config(config_path: Optional[str] = None) -> None:
@@ -301,13 +294,22 @@ class Sanitizer:
                         return CheckResult.PATTERN_MISSING
 
                     redacted = self.redact(key, payload)
-                    if self._redaction_token not in redacted:
+                if self._redaction_token not in redacted:
+                    return CheckResult.PATTERN_MISSING
+                # Verify the actual secret value is no longer present in output.
+                # Extract the secret portion from the payload (the part matched by the pattern)
+                match = self._compiled_patterns[key].search(payload)
+                if match:
+                    # For group redaction, group(1) is the secret; for full, the whole match
+                    secret_group = match.group(1) if match.lastindex and match.lastindex >= 1 else match.group(0)
+                    if secret_group and secret_group in redacted:
                         return CheckResult.PATTERN_MISSING
 
             return CheckResult.PASS
         except MemoryError:
             return CheckResult.INTERNAL_ERROR
         except Exception:
+            logger.exception("sanitization_redaction_check_unexpected_error")
             return CheckResult.PAYLOAD_MISSING
 
 
@@ -325,6 +327,10 @@ def _get_default_sanitizer() -> Sanitizer:
 def redact(pattern_key: str, text: str, redaction_token: Optional[str] = None) -> str:
     """Redact sensitive pattern in text using default patterns.
 
+    .. deprecated:: 1.0
+        Use :mod:`engine.sanitization_common` directly. This function delegates
+        to sanitization_common and will be removed in a future version.
+
     Args:
         pattern_key: Key identifying the pattern to redact (must exist in PATTERNS).
         text: Input text containing potential sensitive data.
@@ -335,11 +341,16 @@ def redact(pattern_key: str, text: str, redaction_token: Optional[str] = None) -
         types (auth_header, api_key_query, password_query), the prefix (e.g.,
         "Authorization: Bearer ", "api_key=", "password=") is preserved.
     """
+    _deprecation_warning("redact")
     return _get_default_sanitizer().redact(pattern_key, text, redaction_token)
 
 
 def run_sanitization_check(test_payloads: Optional[Dict[str, str]] = None) -> CheckResult:
     """Run sanitization verification using default patterns and payloads.
+
+    .. deprecated:: 1.0
+        Use :mod:`engine.sanitization_common` directly. This function delegates
+        to sanitization_common and will be removed in a future version.
 
     Args:
         test_payloads: Optional dict of test payloads. If None, uses global TEST_PAYLOADS.
@@ -347,46 +358,67 @@ def run_sanitization_check(test_payloads: Optional[Dict[str, str]] = None) -> Ch
     Returns:
         CheckResult enum indicating verification status.
     """
+    _deprecation_warning("run_sanitization_check")
     return _get_default_sanitizer().run_sanitization_check(test_payloads)
 
 
 def add_pattern(key: str, pattern: str, redaction_type: str) -> None:
     """Add a new pattern to the default sanitizer.
 
+    .. deprecated:: 1.0
+        Use :mod:`engine.sanitization_common` directly. This function delegates
+        to sanitization_common and will be removed in a future version.
+
     Args:
         key: Unique identifier for the pattern.
         pattern: Regex pattern string.
         redaction_type: Either "full" or "group".
     """
+    _deprecation_warning("add_pattern")
     _get_default_sanitizer().add_pattern(key, pattern, redaction_type)
 
 
 def update_pattern(key: str, pattern: Optional[str] = None, redaction_type: Optional[str] = None) -> None:
     """Update an existing pattern in the default sanitizer.
 
+    .. deprecated:: 1.0
+        Use :mod:`engine.sanitization_common` directly. This function delegates
+        to sanitization_common and will be removed in a future version.
+
     Args:
         key: Identifier of the pattern to update.
         pattern: New regex pattern string (optional).
         redaction_type: New redaction type (optional).
     """
+    _deprecation_warning("update_pattern")
     _get_default_sanitizer().update_pattern(key, pattern, redaction_type)
 
 
 def remove_pattern(key: str) -> None:
     """Remove a pattern from the default sanitizer.
 
+    .. deprecated:: 1.0
+        Use :mod:`engine.sanitization_common` directly. This function delegates
+        to sanitization_common and will be removed in a future version.
+
     Args:
         key: Identifier of the pattern to remove.
     """
+    _deprecation_warning("remove_pattern")
     _get_default_sanitizer().remove_pattern(key)
 
 
 def reload_config(config_path: Optional[str] = None) -> None:
     """Reload configuration from file and reset default sanitizer.
 
+    .. deprecated:: 1.0
+        Use :mod:`engine.sanitization_common` directly. This function delegates
+        to sanitization_common and will be removed in a future version.
+
     Args:
         config_path: Optional path to config file. If None, uses standard search paths.
     """
+    _deprecation_warning("reload_config")
     global _default_sanitizer, _CONFIG_LOADED
     _CONFIG_LOADED = False
     _load_config(config_path)

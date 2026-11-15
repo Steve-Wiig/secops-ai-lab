@@ -12,6 +12,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any
 
+from engine.errors import SocAutopilotError
 from engine.queue_priority import severity_to_priority
 
 try:
@@ -37,7 +38,7 @@ EXIT_PARSE_ERROR = 2
 EXIT_GENERAL_ERROR = 1
 
 
-class IntakeError(RuntimeError):
+class IntakeError(SocAutopilotError):
     """Base exception for intake errors with an associated exit code."""
     def __init__(self, message: str, exit_code: int = EXIT_GENERAL_ERROR):
         super().__init__(message)
@@ -207,6 +208,10 @@ def sanitize_payload(data: dict[str, Any]) -> tuple[dict[str, Any] | None, str |
         alert_record = build_alert_record(sanitized_payload, severity)
         return alert_record, None
     except Exception as exc:
+        logger.exception(
+            "intake_wazuh_process_error",
+            extra={"exception_type": type(exc).__name__, "exception_message": str(exc)},
+        )
         return None, str(exc)
 
 

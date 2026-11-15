@@ -8,8 +8,11 @@ import hashlib
 import json
 import time
 import threading
+import logging
 from dataclasses import dataclass, asdict
 from typing import Any, Dict, Optional, Set
+
+logger = logging.getLogger(__name__)
 
 
 class VoteSerializer:
@@ -192,6 +195,7 @@ class VoteValidator:
                 sig_bytes = base64.b64decode(vote.signature)
                 public_key.verify(sig_bytes, payload)
             except Exception:
+                logger.exception("worker_identity_signature_verification_failed")
                 raise ValueError("Invalid cryptographic signature.")
 
         # Register only after all validation succeeds (regardless of key_registry)

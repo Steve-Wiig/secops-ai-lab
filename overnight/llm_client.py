@@ -9,6 +9,13 @@ this queries OpenRouter's API to find currently-available free instruct models
 and builds the fallback list automatically.
 """
 import os
+from typing import Optional
+
+from engine.observability import (
+    record_llm_call,
+    record_quota_consumption,
+)
+
 
 def _enforce_free_tier(model: str) -> None:
     """Hard guard: Physically prevents any paid model from being called."""
@@ -24,6 +31,7 @@ def _enforce_free_tier(model: str) -> None:
 import re
 import json
 import time
+import threading
 from pathlib import Path
 
 try:
@@ -166,7 +174,7 @@ def _estimate_params(name, model_id):
     return 10  # Unknown, rank low
 
 
-def discover_free_models(api_key):
+def discover_free_models(api_key: str) -> Optional[list[str]]:
     """Query OpenRouter for currently available free instruct models."""
     try:
         resp = requests.get(
@@ -234,7 +242,7 @@ def discover_free_models(api_key):
         return None
 
 
-def get_fallback_list(api_key):
+def get_fallback_list(api_key: str) -> list[str]:
     """Get fallback list, using cache if fresh."""
     global _fallback_list, _current_model
 
@@ -360,9 +368,27 @@ def _call_openrouter(prompt, api_key, model=None, system_prompt=None, max_tokens
             _enforce_free_tier(model)
             if not _budget_allow("openrouter", model):
                 return ""
+            llm_start = time.monotonic()
             resp = requests.post(OPENROUTER_URL, json=payload, headers=headers, timeout=120)
+            llm_latency = time.monotonic() - llm_start
 
             if resp.status_code == 200:
+                data = resp.json()
+                if "choices" not in data or not data["choices"]:
+                    continue
+                content = data["choices"][0]["message"]["content"]
+                record_llm_call("openrouter", try_model, llm_latency, True)
+                # Record quota consumption
+                try:
+                    tokens = _est_tokens(content)
+                except Exception:
+                    tokens = 0
+                if tokens > 0:
+                    try:
+                        remaining = openrouter_quota.remaining()
+                    except Exception:
+                        remaining = 0
+                    record_quota_consumption(tokens, "openrouter", remaining)
                 data = resp.json()
                 if "choices" not in data or not data["choices"]:
                     continue
@@ -378,26 +404,31 @@ def _call_openrouter(prompt, api_key, model=None, system_prompt=None, max_tokens
 
             elif resp.status_code in (401, 403):
                 print(f"    ❌ OpenRouter auth failure for {try_model}: {resp.status_code}")
+                record_llm_call("openrouter", try_model, llm_latency, False)
                 return ""
             elif resp.status_code == 429:
-                print(f"    ⚠️  {try_model} rate-limited. Locking OpenRouter (duration per openrouter_quota.LOCK_HOURS).")
-                openrouter_quota.force_lock(f"429 on {try_model}")
-                break  # STOP trying other OpenRouter models, quota is exhausted!
+                print(f"    ⚠️  {try_model} rate-limited → trying next model")
+                record_llm_call("openrouter", try_model, llm_latency, False)
+                continue
 
             elif resp.status_code == 404:
                 print(f"    ⚠️  {try_model} not available → next")
+                record_llm_call("openrouter", try_model, llm_latency, False)
                 continue
 
             elif resp.status_code == 402:
                 print(f"    ❌ {try_model} quota exhausted → next")
+                record_llm_call("openrouter", try_model, llm_latency, False)
                 continue
 
             else:
                 print(f"    ❌ {try_model} returned {resp.status_code} → next")
+                record_llm_call("openrouter", try_model, llm_latency, False)
                 continue
 
         except Exception as e:
             print(f"    ❌ {try_model} error: {e} → next")
+            record_llm_call("openrouter", try_model, 0.0, False)
             continue
 
     # All OpenRouter models saturated — return empty immediately
@@ -425,16 +456,20 @@ def _call_gemini(prompt, api_key, max_tokens=8192, temperature=0.2):
 
     for attempt in range(MAX_RETRIES):
         try:
+            llm_start = time.monotonic()
             resp = requests.post(GEMINI_URL, json=payload, headers=headers, timeout=90)
+            llm_latency = time.monotonic() - llm_start
 
             if resp.status_code == 429:
                 wait = 60 * (attempt + 1)
                 print(f"    [Gemini] Rate limited. Waiting {wait}s...")
+                record_llm_call("gemini", "gemini", llm_latency, False)
                 time.sleep(wait)
                 continue
 
             if resp.status_code in (400, 401, 403):
                 print(f"    [Gemini] Auth/request error: {resp.status_code}")
+                record_llm_call("gemini", "gemini", llm_latency, False)
                 return ""
 
             resp.raise_for_status()
@@ -448,9 +483,11 @@ def _call_gemini(prompt, api_key, max_tokens=8192, temperature=0.2):
             if not parts:
                 return ""
 
+            record_llm_call("gemini", "gemini", llm_latency, True)
             return parts[0].get("text", "")
         except Exception as e:
             print(f"    [Gemini] API error: {e}")
+            record_llm_call("gemini", "gemini", 0.0, False)
             if attempt < MAX_RETRIES - 1:
                 time.sleep(10)
 
@@ -458,7 +495,7 @@ def _call_gemini(prompt, api_key, max_tokens=8192, temperature=0.2):
 
 
 
-def discover_groq_models(api_key):
+def discover_groq_models(api_key: str) -> Optional[list[str]]:
     """Query Groq API for available free models."""
     try:
         resp = requests.get(
@@ -492,7 +529,7 @@ def discover_groq_models(api_key):
         return None
 
 
-def get_groq_models(api_key):
+def get_groq_models(api_key: str) -> list[str]:
     """Get Groq model list with caching."""
     if GROQ_CACHE_FILE.exists():
         try:
@@ -558,6 +595,8 @@ _groq_429_count = {}  # model -> consecutive 429 count  # model -> timestamp unt
 
 _groq_rl = {}  # model -> {"rem_req","rem_tok","req_reset","tok_reset"}
 
+_groq_lock = threading.Lock()
+
 
 def _parse_dur(s):
     if not s:
@@ -621,14 +660,19 @@ def _call_groq(prompt, api_key, model=None, system_prompt=None, max_tokens=8192,
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
 
     def _in_cooldown(m):
-        return _groq_cooldown.get(m, 0) > time.time()
+        with _groq_lock:
+            return _groq_cooldown.get(m, 0) > time.time()
 
     def _pace():
         global _last_groq_call
-        gap = time.time() - _last_groq_call
-        if gap < 2.0:
-            time.sleep(2.0 - gap)
-        _last_groq_call = time.time()
+        sleep_time = 0.0
+        with _groq_lock:
+            gap = time.time() - _last_groq_call
+            if gap < 2.0:
+                sleep_time = 2.0 - gap
+            _last_groq_call = time.time()
+        if sleep_time > 0:
+            time.sleep(sleep_time)
 
     for pass_num in range(2):  # pass 1: try ready models; pass 2: after cooldown wait
         for try_model in models:
@@ -656,10 +700,13 @@ def _call_groq(prompt, api_key, model=None, system_prompt=None, max_tokens=8192,
                            "temperature": temperature, "max_tokens": max_out}
                 try:
                     _pace()
+                    groq_start = time.monotonic()
                     resp = requests.post(GROQ_URL, json=payload, headers=headers, timeout=90)
+                    groq_latency = time.monotonic() - groq_start
                     _groq_note_rl(try_model, resp.headers)
                 except Exception as e:
                     print(f"    ❌ Groq {try_model} error: {e} → next")
+                    record_llm_call("groq", try_model, 0.0, False)
                     break
 
                 if resp.status_code == 200:
@@ -670,7 +717,9 @@ def _call_groq(prompt, api_key, model=None, system_prompt=None, max_tokens=8192,
                                   + usage.get("completion_tokens", 0)) or needed
                         _groq_record(try_model, tokens)
                         content = data["choices"][0]["message"]["content"]
-                        _groq_429_count[try_model] = 0  # success resets backoff
+                        record_llm_call("groq", try_model, groq_latency, True)
+                        with _groq_lock:
+                            _groq_429_count[try_model] = 0  # success resets backoff
                         _budget_record("groq")
                         print(f"    ✅ Groq ({try_model}) responded ({len(content)} chars)")
                         return content
@@ -682,11 +731,13 @@ def _call_groq(prompt, api_key, model=None, system_prompt=None, max_tokens=8192,
                     except ValueError:
                         base = 5
                     # Exponential backoff when the same model keeps rejecting us
-                    n = _groq_429_count.get(try_model, 0) + 1
-                    _groq_429_count[try_model] = n
-                    wait = min(base * (2 ** (n - 1)), 90)
-                    _groq_cooldown[try_model] = time.time() + wait
+                    with _groq_lock:
+                        n = _groq_429_count.get(try_model, 0) + 1
+                        _groq_429_count[try_model] = n
+                        wait = min(base * (2 ** (n - 1)), 90)
+                        _groq_cooldown[try_model] = time.time() + wait
                     _groq_record(try_model, needed)
+                    record_llm_call("groq", try_model, groq_latency, False)
                     print(f"    ⚠️  Groq {try_model} rate-limited (hit x{n}) → backoff {wait}s")
                     break
 
@@ -695,13 +746,16 @@ def _call_groq(prompt, api_key, model=None, system_prompt=None, max_tokens=8192,
                         body = prompt[:4500]
                         max_out = min(max_out, 2048)
                         continue
+                    record_llm_call("groq", try_model, groq_latency, False)
                     break
                 else:
+                    record_llm_call("groq", try_model, groq_latency, False)
                     break
 
         # Nothing succeeded this pass — wait for the earliest cooldown, then retry
         now = time.time()
-        active = [t for t in _groq_cooldown.values() if t > now]
+        with _groq_lock:
+            active = [t for t in _groq_cooldown.values() if t > now]
         if active:
             wait = max(1, int(min(active) - now))
             print(f"    ⏳ Groq cooling down — waiting {wait}s for a model to free up")
@@ -711,7 +765,7 @@ def _call_groq(prompt, api_key, model=None, system_prompt=None, max_tokens=8192,
 
     return ""
 
-def load_api_keys():
+def load_api_keys() -> dict[str, str]:
     """Load API keys from .env file."""
     env_path = Path(__file__).resolve().parent.parent / ".env"
 
@@ -738,7 +792,7 @@ def load_api_keys():
 
 
 
-def gemini_pre_analysis(file_path, content, api_keys):
+def gemini_pre_analysis(file_path: str, content: str, api_keys: dict[str, str]) -> str:
     """Use Gemini's abundant free tier for preliminary analysis.
     Returns advisory notes passed to primary model as non-authoritative context.
     """
@@ -768,7 +822,7 @@ Keep it brief - this is a preliminary pass, not a final review."""
 
 
 
-def generate(*args, **kwargs):
+def generate(*args, **kwargs) -> str:
     model = kwargs.get('model')
     
     # Check circuit breaker before calling API
@@ -936,19 +990,25 @@ def _call_mistral(prompt, api_key, system_prompt="", max_tokens=8192, temperatur
         
         _enforce_free_tier(model)
         
+        mistral_start = time.monotonic()
         resp = requests.post(url, headers=headers, json=payload, timeout=60)
+        mistral_latency = time.monotonic() - mistral_start
         budget.record_call("mistral")
         
         if resp.status_code == 200:
+            record_llm_call("mistral", "mistral-small-latest", mistral_latency, True)
             return resp.json()["choices"][0]["message"]["content"]
         elif resp.status_code == 429:
             print("    ⚠️ Mistral 429 Rate Limit")
+            record_llm_call("mistral", "mistral-small-latest", mistral_latency, False)
             return ""
         else:
             print(f"    ⚠️ Mistral error {resp.status_code}")
+            record_llm_call("mistral", "mistral-small-latest", mistral_latency, False)
             return ""
     except Exception as e:
         print(f"    ⚠️ Mistral exception: {e}")
+        record_llm_call("mistral", "mistral-small-latest", 0.0, False)
         return ""
 
 
@@ -969,7 +1029,7 @@ def strip_fences(text):
 
 
 
-def critique(code, task_description, api_keys):
+def critique(code: str, task_description: str, api_keys: dict[str, str]) -> tuple[bool, str]:
     """Have Gemini critique generated code."""
     critique_prompt = f"""Review this code for a SOC automation platform.
 
@@ -1001,7 +1061,7 @@ REVISE:<fixes needed> if changes required"""
 
 
 
-def generate_with_critique(prompt, task_description, api_keys, model_type="code", max_iterations=2, max_tokens=8192):
+def generate_with_critique(prompt: str, task_description: str, api_keys: dict[str, str], model_type: str = "code", max_iterations: int = 2, max_tokens: int = 8192) -> str:
     """Generate with cross-model critique loop."""
     current = generate(prompt, api_keys, model_type=model_type, max_tokens=max_tokens)
     if not current:

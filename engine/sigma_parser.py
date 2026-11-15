@@ -4,9 +4,10 @@ import yaml
 from pydantic import ValidationError
 
 from contracts.detection_models import DetectionRule
+from engine.errors import SocAutopilotError
 
 
-class SigmaParserError(Exception):
+class SigmaParserError(SocAutopilotError):
     """Base exception for Sigma parsing errors."""
     pass
 

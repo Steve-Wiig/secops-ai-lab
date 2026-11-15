@@ -3,9 +3,12 @@ engine/failure_autopsy.py
 -------------------------
 Analyzes a failed LLM output to generate a 2-sentence constraint for Attempt 2.
 """
+import logging
 import sys
 from pathlib import Path
 from typing import Callable, Dict, Optional
+
+logger = logging.getLogger(__name__)
 
 # Ensure we can import from the project root
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -70,7 +73,7 @@ def perform_autopsy(bad_code: str, error_message: str, api_keys: Dict[str, str])
             if response_text:
                 return response_text.strip().replace('\n', ' ')
         except Exception as e:
-            print(f"       ⚠️ Autopsy LLM call failed: {e}")
+            logger.exception("Autopsy LLM call failed")
 
     # Safe fallback that doesn't break the loop but signals it's a fallback
     return FALLBACK_CONSTRAINT_MESSAGE

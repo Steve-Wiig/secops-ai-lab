@@ -13,6 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 import os
 import shutil
+import stat
 from typing import Sequence
 
 # Mount points / paths inside the bwrap namespace. Named here so the
@@ -113,7 +114,22 @@ def _validate_budget_wiring(
             f"Budget broker socket does not exist: {resolved_socket_path}"
         )
 
-    if not resolved_shim_path.is_file():
+    # Security: verify the socket is a genuine Unix domain socket owned by
+    # the current user and not world-writable, to prevent impersonation
+    # attacks where an attacker creates a socket at the expected path.
+    sock_stat = resolved_socket_path.stat()
+    if not stat.S_ISSOCK(sock_stat.st_mode):
+        raise RuntimeError(
+            f"Budget broker path is not a Unix domain socket: {resolved_socket_path}"
+        )
+    if sock_stat.st_uid != os.getuid():
+        raise RuntimeError(
+            f"Budget broker socket not owned by current user: {resolved_socket_path}"
+        )
+    if sock_stat.st_mode & stat.S_IWOTH:
+        raise RuntimeError(
+            f"Budget broker socket is world-writable: {resolved_socket_path}"
+        )
         raise RuntimeError(
             f"Trusted Aider budget shim does not exist: {resolved_shim_path}"
         )
@@ -266,10 +282,8 @@ def build_aider_sandbox_command(
         "--ro-bind", "/bin", "/bin",
         "--ro-bind", "/lib", "/lib",
         "--ro-bind", "/lib64", "/lib64",
-        "--ro-bind", "/etc", "/etc",
-
-        "--proc", "/proc",
-        "--dev", "/dev",
+        "--ro-bind", "/etc/hostname", "/etc/hostname",
+        "--ro-bind", "/etc/resolv.conf", "/etc/resolv.conf",
         "--tmpfs", "/tmp",
         "--tmpfs", "/home",
         "--dir", user_home,
@@ -331,6 +345,7 @@ def build_aider_sandbox_command(
         "--unshare-pid",
         "--unshare-ipc",
         "--unshare-uts",
+        "--unshare-cgroup",
 
         "--clearenv",
         "--setenv", "HOME", isolated_home,
@@ -374,6 +389,10 @@ def build_aider_sandbox_command(
         isolated_home + "/.aider.llm.history",
 
         # Only the explicitly selected development credential is exposed.
+        # NOTE: Passing API key via --setenv makes it visible in /proc/<pid>/environ
+        # within the sandbox namespace. Namespace isolation (--unshare-user, --unshare-pid,
+        # --unshare-cgroup) limits cross-process visibility. For stronger isolation,
+        # consider file-based credential injection in the aider shim.
         *(
             ["--setenv", api_key_env, api_key]
             if api_key_env and api_key

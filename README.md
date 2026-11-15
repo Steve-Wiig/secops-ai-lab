@@ -89,6 +89,33 @@ Useful starting points in the repository include:
 
 Documentation can lag behind implementation while the project is evolving. Treat code, tests, configuration, and dated validation evidence as the basis for assessing any specific capability.
 
-## Independence
+## CI / Cross-Platform Requirements
+
+Some tests use AF_UNIX domain sockets, which are only available on Linux.
+These tests are marked with `@pytest.mark.linux_only` and are automatically
+skipped on non-Linux platforms.
+
+For full CI coverage, run the test suite on a Linux runner:
+
+```bash
+# Install dependencies
+pip install pytest
+
+# Run all tests
+pytest
+
+# Run only Linux-specific tests
+pytest -m linux_only
+
+# Exclude Linux-specific tests (e.g. on macOS/Windows)
+pytest -m "not linux_only"
+```
+
+### Linux Runner Requirements
+
+- Python 3.10+
+- pytest
+- AF_UNIX socket support (Linux only)
+- Git (for worktree-based tests)
 
 This is an independently developed learning and engineering project. It is not affiliated with, endorsed by, or intended as a reconstruction or substitute for any commercial security-vendor product.

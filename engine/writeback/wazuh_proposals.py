@@ -11,6 +11,9 @@ from datetime import datetime, timezone
 from typing import NoReturn, Optional, List, Tuple
 import hashlib
 
+from engine.errors import SocAutopilotError
+from engine.observability import record_writeback
+
 # soc-autopilot - Wazuh Proposal Adapter
 # Appendix Q.3: Writeback Isolation Layer
 
@@ -33,7 +36,7 @@ _dead_letter_queue: List[Tuple] = []
 _dead_letter_lock = threading.Lock()
 
 
-class ProposalError(Exception):
+class ProposalError(SocAutopilotError):
     """Base exception for proposal adapter errors."""
     exit_code: int = 1
     default_message: str = "Proposal error"
@@ -376,8 +379,10 @@ def submit_proposal(key: str, value: str, changed_by: str = "cli") -> int:
         conn.commit()
         proposal_id = cursor.lastrowid
         _queue_audit_entry(proposal_id, "SUBMIT", None, "pending", changed_by)
+        record_writeback("wazuh_proposals", True)
         return proposal_id
     except sqlite3.Error as e:
+        record_writeback("wazuh_proposals", False)
         raise ProposalStorageError(f"Failed to submit proposal: {e}")
 
 
@@ -417,7 +422,9 @@ def approve_proposal(proposal_id: int, approval_token: str, changed_by: str = "c
         )
         conn.commit()
         _queue_audit_entry(proposal_id, "APPROVE", "pending", "approved", changed_by)
+        record_writeback("wazuh_proposals", True)
     except sqlite3.Error as e:
+        record_writeback("wazuh_proposals", False)
         raise ProposalStorageError(f"Failed to approve proposal: {e}")
 
 
@@ -453,7 +460,9 @@ def reject_proposal(proposal_id: int, changed_by: str = "cli") -> None:
         )
         conn.commit()
         _queue_audit_entry(proposal_id, "REJECT", "pending", "rejected", changed_by)
+        record_writeback("wazuh_proposals", True)
     except sqlite3.Error as e:
+        record_writeback("wazuh_proposals", False)
         raise ProposalStorageError(f"Failed to reject proposal: {e}")
 
 

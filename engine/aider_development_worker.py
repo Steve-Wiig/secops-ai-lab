@@ -16,18 +16,31 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from dataclasses import dataclass
+import logging
 import os
 from pathlib import Path
 from engine.aider_sandbox import build_aider_sandbox_command
 from engine.development_budget_broker import DevelopmentBudgetBrokerContext
+from engine.observability import (
+    configure_structured_logging,
+    correlation_context,
+    get_correlation_id,
+    logger as obs_logger,
+    record_llm_call,
+    record_sandbox_spawn,
+)
 from engine.openrouter_catalog import validate_openrouter_model_allowed
 from overnight.budget_manager import APIBudgetManager
 import shutil
 import subprocess
+import time
 import uuid
 from typing import Sequence
 
 from engine.git_isolation import run_in_worktree
+
+
+logger = logging.getLogger(__name__)
 
 
 DEFAULT_OLLAMA_API_BASE = "http://127.0.0.1:11434"
@@ -277,7 +290,10 @@ def _is_clean_worktree(repo_root: Path) -> bool:
         dirty_files.append(path)
         
     if dirty_files:
-        print("[DEBUG] Worktree not clean. Dirty files:", dirty_files)
+        logger.debug(
+            "worktree_not_clean",
+            extra={"correlation_id": cid, "dirty_files": dirty_files},
+        )
         return False
 
     return True
@@ -375,8 +391,24 @@ def run_aider_worker(
     api_key_env: str | None = None,
 ) -> AiderWorkerResult:
     """Run Aider as a bounded, non-committing implementation worker."""
+    configure_structured_logging()
+    cid = get_correlation_id()
+    logger.info(
+        "aider_worker_start",
+        extra={"correlation_id": cid, "model": model, "provider": provider_name,
+               "timeout": timeout, "file_count": len(files)},
+    )
 
     if not prompt or not prompt.strip():
+        return AiderWorkerResult(
+            success=False,
+            changed_files=(),
+            diff="",
+            stdout="",
+            stderr="",
+            returncode=-1,
+            reason="Worker prompt is empty.",
+        )
         return AiderWorkerResult(
             success=False,
             changed_files=(),
@@ -462,7 +494,11 @@ def run_aider_worker(
         if not validate_openrouter_model_allowed(
             model,
             api_key=api_key,
-            environ=os.environ.copy(),
+            environ={
+                "SOC_AUTOPILOT_DEVELOPMENT_FREE_ONLY": os.environ.get(
+                    "SOC_AUTOPILOT_DEVELOPMENT_FREE_ONLY", ""
+                ),
+            },
         ):
             return AiderWorkerResult(
                 success=False,
@@ -488,11 +524,19 @@ def run_aider_worker(
         else nullcontext(None)
     )
 
-    env = os.environ.copy()
-    env["OLLAMA_API_BASE"] = api_base
+    # Minimal environment: do not leak secrets (API keys, tokens, etc.) to the aider subprocess.
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": os.environ.get("HOME", ""),
+        "OLLAMA_API_BASE": api_base,
+    }
+    # Preserve only non-secret variables that aider may need.
+    for key in ("LANG", "LC_ALL", "USER", "LOGNAME"):
+        if key in os.environ:
+            env[key] = os.environ[key]
 
     # Aider command is constructed only after entering the disposable worker worktree.
-    branch_name = f"isolated/aider-{uuid.uuid4().hex[:8]}"
+    branch_name = f"isolated/aider-{uuid.uuid4().hex[:16]}"
 
     try:
         with run_in_worktree(
@@ -554,6 +598,7 @@ def run_aider_worker(
                 try:
                     import sys
                     # ROBUST STREAMING: Threaded read to prevent blocking on stdout, with hard timeout
+                    sandbox_start = time.monotonic()
                     process = subprocess.Popen(
                         command,
                         cwd=worker_root,
@@ -595,18 +640,26 @@ def run_aider_worker(
                                 continue
 
                             output_lines.append(item)
-                            print(f"  [AIDER LIVE] {item}", end="", flush=True)
+                            logger.debug(
+                                "aider_live_output",
+                                extra={"correlation_id": cid, "output_line": item.rstrip("\n")},
+                            )
 
                         returncode = process.poll()
                         if returncode is not None and stream_closed:
                             break
 
                         if time.monotonic() >= deadline:
-                            process.kill()
+                            # Graceful shutdown: terminate first, then kill if needed.
+                            process.terminate()
                             try:
-                                process.wait(timeout=600)
+                                process.wait(timeout=5)
                             except subprocess.TimeoutExpired:
-                                pass
+                                process.kill()
+                                try:
+                                    process.wait(timeout=5)
+                                except subprocess.TimeoutExpired:
+                                    pass  # Process is a zombie; move on
                             
                             while True:
                                 try:
@@ -626,8 +679,18 @@ def run_aider_worker(
                     completed.stdout = "".join(output_lines)
                     completed.stderr = ""
                     completed.returncode = process.returncode
+                    sandbox_elapsed = time.monotonic() - sandbox_start
+                    record_sandbox_spawn(sandbox_elapsed, True)
+                    logger.info(
+                        "aider_worker_sandbox_spawn",
+                        extra={"correlation_id": cid,
+                               "elapsed_sec": round(sandbox_elapsed, 4),
+                               "returncode": process.returncode},
+                    )
 
                 except subprocess.TimeoutExpired as exc:
+                    sandbox_elapsed = time.monotonic() - sandbox_start
+                    record_sandbox_spawn(sandbox_elapsed, False)
                     changed = _worktree_paths_vs_head(worker_root, allowed)
                     _cleanup_aider_artifacts(worker_root)
                     return AiderWorkerResult(
@@ -642,6 +705,8 @@ def run_aider_worker(
                         failure_class=FAILURE_CLASS_PROVIDER,
                     )
                 except OSError as exc:
+                    sandbox_elapsed = time.monotonic() - sandbox_start
+                    record_sandbox_spawn(sandbox_elapsed, False)
                     return AiderWorkerResult(
                         success=False,
                         changed_files=(),
@@ -812,6 +877,29 @@ def run_aider_worker(
 
             _cleanup_aider_artifacts(worker_root)
 
+            # Check for provider failures even when aider exits 0 and modifies files.
+            # Aider may exit 0 while still emitting provider errors (rate limits, quota, etc.).
+            _provider_stdout = _as_text(completed.stdout)
+            _provider_stderr = _as_text(completed.stderr)
+            if _provider_failure_observed(
+                stdout=_provider_stdout,
+                stderr=_provider_stderr,
+            ):
+                return AiderWorkerResult(
+                    success=False,
+                    changed_files=changed,
+                    diff=diff,
+                    stdout=completed.stdout,
+                    stderr=completed.stderr,
+                    returncode=completed.returncode,
+                    reason=(
+                        "Aider provider/inference failure observed in output "
+                        "despite zero exit code."
+                    ),
+                    model_name=model,
+                    failure_class=FAILURE_CLASS_PROVIDER,
+                )
+
             return AiderWorkerResult(
                 success=True,
                 changed_files=changed,
@@ -822,8 +910,14 @@ def run_aider_worker(
                 reason="Aider produced an allowlisted working-tree proposal in isolation.",
                 model_name=model,
             )
-
     except Exception as exc:
+        logger.error(
+            "aider_worker_failed",
+            extra={"correlation_id": cid,
+                   "exception_type": type(exc).__name__,
+                   "exception_message": str(exc)},
+            exc_info=True,
+        )
         return AiderWorkerResult(
             success=False,
             changed_files=(),

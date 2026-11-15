@@ -9,14 +9,28 @@ fails closed whenever the catalog cannot be verified.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.error import URLError
+from urllib.request import Request, urlopen, HTTPRedirectHandler, build_opener
+
+logger = logging.getLogger(__name__)
 
 
 OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
+
+
+class _NoAuthRedirectHandler(HTTPRedirectHandler):
+    """Strip Authorization header on redirect to prevent API key leakage."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new_request = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_request is not None:
+            new_request.headers.pop("Authorization", None)
+        return new_request
 
 FREE_ONLY_ENV = "SOC_AUTOPILOT_DEVELOPMENT_FREE_ONLY"
 CACHE_PATH = Path("runtime/openrouter_model_catalog.json")
@@ -117,7 +131,8 @@ def fetch_catalog(
         method="GET",
     )
 
-    with urlopen(request, timeout=timeout) as response:
+    opener = build_opener(_NoAuthRedirectHandler())
+    with opener.open(request, timeout=timeout) as response:
         payload = json.load(response)
 
     data = payload.get("data")
@@ -257,9 +272,14 @@ def validate_openrouter_model_allowed(
             model.model_id == catalog_id
             for model in free_models(catalog, text_only=True)
         )
-    except Exception:
-        # Fail closed: any error resolving the catalog (network,
-        # parsing, etc.) must not be treated as an allowed model.
+    except (URLError, OSError, json.JSONDecodeError, RuntimeError) as exc:
+        # Fail closed for expected operational errors (network, parsing,
+        # catalog unavailable). Log for diagnostics; programmatic errors
+        # (AttributeError, TypeError, etc.) still propagate as bugs.
+        logger.warning(
+            "is_model_allowed: catalog check failed for %s: %s",
+            catalog_id, exc,
+        )
         return False
 
 

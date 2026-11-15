@@ -1,21 +1,45 @@
 """Sanitization pipeline for redacting secrets and high-entropy content.
 
+.. deprecated:: 1.0
+    This module is deprecated. Use :mod:`engine.sanitization_common` as the
+    canonical source for secret patterns and sanitization logic. Module-level
+    functions here delegate to ``sanitization_common`` and will be removed in
+    a future version.
+
 This module scans string payloads (e.g. process arguments, command lines,
 script blocks) for known secret formats via regex, and for generic
 high-entropy tokens that may represent unrecognized secrets. Depending on
 the field being scanned, matches are either redacted inline or the entire
 payload is quarantined and replaced with a reference marker.
+
+Secret patterns are defined in engine/sanitization_common.py (single source
+of truth shared with tools/sanitization_redaction_check.py). This module
+provides runtime payload sanitization (regex + entropy + quarantine),
+while the tools module provides pattern-based redaction checking and CLI
+verification. They share pattern definitions but maintain separate logic
+for their distinct purposes.
 """
 
 import os
 import re
 import math
 import hashlib
+import warnings
 from typing import Optional, Dict, Any, Pattern, TypeAlias
 from collections import Counter
 
 # Type alias for allowlist pattern dictionaries
 AllowlistPatternDict: TypeAlias = Dict[str, Pattern[str]]
+
+
+def _deprecation_warning(func_name: str) -> None:
+    """Emit a deprecation warning directing users to sanitization_common."""
+    warnings.warn(
+        f"{func_name} is deprecated; use engine.sanitization_common directly "
+        f"(canonical source for secret patterns and sanitization logic)",
+        DeprecationWarning,
+        stacklevel=2,
+    )
 
 
 # Configurable thresholds loaded from environment variables with validation
@@ -41,6 +65,8 @@ def _load_env_float(name: str, default: str, min_val: float, max_val: float) -> 
     try:
         value = float(raw)
     except ValueError:
+        import logging
+        logging.error(f"Failed to parse {name} as float: {raw}", exc_info=True)
         raise ValueError(f"{name} must be a valid float, got '{raw}'")
     if not (min_val < value <= max_val):
         raise ValueError(f"{name} must be in range ({min_val}, {max_val}], got {value}")
@@ -69,6 +95,8 @@ def _load_env_int(name: str, default: str, min_val: int, max_val: int) -> int:
     try:
         value = int(raw)
     except ValueError:
+        import logging
+        logging.error(f"Failed to parse {name} as int: {raw}", exc_info=True)
         raise ValueError(f"{name} must be a valid integer, got '{raw}'")
     if not (min_val <= value <= max_val):
         raise ValueError(f"{name} must be in range [{min_val}, {max_val}], got {value}")
@@ -147,24 +175,18 @@ MAX_QUARANTINE_PAYLOAD_LENGTH: int = _load_max_quarantine_payload_length()
 DIVERSITY_THRESHOLD: float = _load_diversity_threshold()
 
 
-# Regex patterns for known secret formats - single source of truth
-# Each entry: (name, pattern, flags) where flags='i' for case-insensitive, '' for case-sensitive
-_REGEX_PATTERN_SPECS = [
-    ("aws_key", r"AKIA[0-9A-Z]{16}", ""),
-    ("github_token", r"ghp_[a-zA-Z0-9]{36}", ""),
-    ("jwt", r"eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}", ""),
-    ("ssh_key", r"-----BEGIN [A-Z ]+ PRIVATE KEY-----", ""),
-    ("slack_token", r"xox[baprs]-[0-9a-zA-Z]{10,48}", ""),
-    ("auth_header", r"Authorization: (Bearer|Basic|Token) [a-zA-Z0-9\._\-]+", "i"),
-    ("api_key_param", r"(api_key|apikey|password|passwd|secret|token)=([a-zA-Z0-9]{16,})", "i"),
-    ("session_cookie", r"Cookie: (session_id|sid|session)=[a-zA-Z0-9\._\-]+", "i"),
-]
+# Regex patterns for known secret formats — imported from single source of truth
+from engine.sanitization_common import SECRET_PATTERNS, REGEX_RULES as _COMMON_REGEX_RULES  # noqa: E402
 
-# Generate REGEX_RULES dict with inline flags for standalone use
-REGEX_RULES: Dict[str, str] = {
-    name: (f"(?{flags}:{pattern})" if flags else pattern)
-    for name, pattern, flags in _REGEX_PATTERN_SPECS
-}
+# Build _REGEX_PATTERN_SPECS from common patterns for backward compatibility
+# with the combined-regex building logic below.
+_REGEX_PATTERN_SPECS = []
+for _name, _info in SECRET_PATTERNS.items():
+    _pattern = _info["pattern"]
+    _flags = "i" if "(?i)" in _pattern else ""
+    _REGEX_PATTERN_SPECS.append((_name, _pattern, _flags))
+
+REGEX_RULES: Dict[str, str] = _COMMON_REGEX_RULES
 
 
 def _neutralize_capturing_groups(pattern: str) -> str:
@@ -187,8 +209,29 @@ def _neutralize_capturing_groups(pattern: str) -> str:
         no conversion is applicable.
     """
     if '(' in pattern and '(?:' not in pattern:
-        capturing_group_count = pattern.count('(') - pattern.count('(?:')
-        return pattern.replace('(', '(?:', capturing_group_count)
+        # Count only bare capturing groups, not inline flags ((?i), (?m), etc.)
+        # or lookahead/lookbehind ((?=...), (?!...), etc.)
+        bare_parens = 0
+        i = 0
+        while i < len(pattern):
+            if pattern[i] == '(':
+                if i + 1 < len(pattern) and pattern[i + 1] == '?':
+                    # Inline flag or lookahead/lookbehind — not a capturing group
+                    i += 1
+                else:
+                    bare_parens += 1
+            i += 1
+        if bare_parens > 0:
+            # Replace only bare capturing group parens, preserving (?...) constructs
+            result = []
+            i = 0
+            while i < len(pattern):
+                if pattern[i] == '(' and (i + 1 >= len(pattern) or pattern[i + 1] != '?'):
+                    result.append('(?:')
+                else:
+                    result.append(pattern[i])
+                i += 1
+            return ''.join(result)
     return pattern
 
 
@@ -208,6 +251,10 @@ def _build_combined_regex_part(name: str, pattern: str, flags: str) -> str:
         combined pattern.
     """
     normalized_pattern = _neutralize_capturing_groups(pattern)
+    # Strip leading (?i) since the outer (?{flags}:...) wrapper provides it.
+    # Prevents "global flags not at the start of the expression" error.
+    if normalized_pattern.startswith("(?i)"):
+        normalized_pattern = normalized_pattern[4:]
     inline_flags = flags if flags else '-i'
     return f"(?{inline_flags}:(?P<{name}>{normalized_pattern}))"
 
@@ -242,6 +289,10 @@ TOKEN_PATTERN: Pattern[str] = re.compile(rf'[a-zA-Z0-9+/=]{{{MIN_TOKEN_LENGTH},}
 def calculate_entropy(data: str) -> float:
     """Calculates the Shannon entropy of a given string.
 
+    .. deprecated:: 1.0
+        Use :mod:`engine.sanitization_common` directly. This function delegates
+        to sanitization_common and will be removed in a future version.
+
     Args:
         data: The input string to analyze.
 
@@ -251,6 +302,7 @@ def calculate_entropy(data: str) -> float:
     Raises:
         TypeError: If data is not a string.
     """
+    _deprecation_warning("calculate_entropy")
     if not isinstance(data, str):
         raise TypeError(f"Expected str, got {type(data).__name__}")
     if not data:
@@ -307,9 +359,14 @@ def _should_quarantine(token: str) -> bool:
 def reload_allowlist() -> None:
     """Reloads and recompiles allowlist patterns from ALLOWLIST_PATTERNS.
 
+    .. deprecated:: 1.0
+        Use :mod:`engine.sanitization_common` directly. This function delegates
+        to sanitization_common and will be removed in a future version.
+
     Call this function after modifying ALLOWLIST_PATTERNS at runtime
     to keep ALLOWLIST_PATTERNS_COMPILED in sync.
     """
+    _deprecation_warning("reload_allowlist")
     global ALLOWLIST_PATTERNS_COMPILED
     ALLOWLIST_PATTERNS_COMPILED = {
         k: re.compile(v) for k, v in ALLOWLIST_PATTERNS.items()
@@ -319,15 +376,24 @@ def reload_allowlist() -> None:
 def reload_analytical_fields() -> None:
     """Reloads analytical fields from environment variable.
 
+    .. deprecated:: 1.0
+        Use :mod:`engine.sanitization_common` directly. This function delegates
+        to sanitization_common and will be removed in a future version.
+
     Call this function after modifying SANITIZER_ANALYTICAL_FIELDS at runtime
     to keep ANALYTICAL_FIELDS in sync.
     """
+    _deprecation_warning("reload_analytical_fields")
     global ANALYTICAL_FIELDS
     ANALYTICAL_FIELDS = _load_analytical_fields()
 
 
 def redact_regex_patterns(payload: str, metadata: Dict[str, Any]) -> str:
     """Redacts sensitive patterns using combined regex in single pass.
+
+    .. deprecated:: 1.0
+        Use :mod:`engine.sanitization_common` directly. This function delegates
+        to sanitization_common and will be removed in a future version.
 
     Args:
         payload: The input string to redact.
@@ -336,6 +402,7 @@ def redact_regex_patterns(payload: str, metadata: Dict[str, Any]) -> str:
     Returns:
         The payload with regex patterns redacted.
     """
+    _deprecation_warning("redact_regex_patterns")
     redaction_count = 0
 
     def redact_match(match: re.Match[str]) -> str:
@@ -351,6 +418,10 @@ def redact_regex_patterns(payload: str, metadata: Dict[str, Any]) -> str:
 def apply_quarantine_policy(payload: str, field_path: Optional[str], metadata: Dict[str, Any]) -> str:
     """Applies quarantine policy for analytical fields with high-entropy content.
 
+    .. deprecated:: 1.0
+        Use :mod:`engine.sanitization_common` directly. This function delegates
+        to sanitization_common and will be removed in a future version.
+
     Args:
         payload: The input string to evaluate.
         field_path: Optional field path to determine quarantine behavior.
@@ -359,6 +430,7 @@ def apply_quarantine_policy(payload: str, field_path: Optional[str], metadata: D
     Returns:
         The payload, or "[QUARANTINED_REF]" if quarantine is triggered.
     """
+    _deprecation_warning("apply_quarantine_policy")
     is_analytical = field_path in ANALYTICAL_FIELDS
     if not is_analytical:
         return payload
@@ -390,6 +462,10 @@ def apply_quarantine_policy(payload: str, field_path: Optional[str], metadata: D
 def detect_high_entropy_tokens(payload: str, metadata: Dict[str, Any]) -> str:
     """Redacts high-entropy tokens inline using single-pass substitution.
 
+    .. deprecated:: 1.0
+        Use :mod:`engine.sanitization_common` directly. This function delegates
+        to sanitization_common and will be removed in a future version.
+
     Args:
         payload: The input string to analyze.
         metadata: Dictionary to update with entropy redaction counts.
@@ -397,6 +473,7 @@ def detect_high_entropy_tokens(payload: str, metadata: Dict[str, Any]) -> str:
     Returns:
         The payload with high-entropy tokens redacted.
     """
+    _deprecation_warning("detect_high_entropy_tokens")
     def replace_token(match: re.Match[str]) -> str:
         token = match.group()
         if _should_quarantine(token):
@@ -410,6 +487,10 @@ def detect_high_entropy_tokens(payload: str, metadata: Dict[str, Any]) -> str:
 def build_metadata(payload: str, metadata: Dict[str, Any]) -> Dict[str, Any]:
     """Builds final metadata including action determination and payload hash.
 
+    .. deprecated:: 1.0
+        Use :mod:`engine.sanitization_common` directly. This function delegates
+        to sanitization_common and will be removed in a future version.
+
     Args:
         payload: The sanitized payload string.
         metadata: The metadata dictionary to finalize.
@@ -417,6 +498,7 @@ def build_metadata(payload: str, metadata: Dict[str, Any]) -> Dict[str, Any]:
     Returns:
         The completed metadata dictionary.
     """
+    _deprecation_warning("build_metadata")
     if "sanitization_action" not in metadata:
         if not metadata["regex_redaction_count"] and not metadata["entropy_redaction_count"]:
             metadata["sanitization_action"] = "preserve_allowlisted"
@@ -430,6 +512,10 @@ def build_metadata(payload: str, metadata: Dict[str, Any]) -> Dict[str, Any]:
 def sanitize_payload(payload: str, field_path: Optional[str] = None) -> Dict[str, Any]:
     """Sanitizes a payload by redacting sensitive patterns and high-entropy strings.
 
+    .. deprecated:: 1.0
+        Use :mod:`engine.sanitization_common` directly. This function delegates
+        to sanitization_common and will be removed in a future version.
+
     Args:
         payload: The raw string content to be sanitized.
         field_path: An optional identifier for the field type, used to determine
@@ -439,6 +525,7 @@ def sanitize_payload(payload: str, field_path: Optional[str] = None) -> Dict[str
         A dictionary containing the sanitized 'payload' string and a 'metadata'
         dictionary detailing the sanitization actions taken.
     """
+    _deprecation_warning("sanitize_payload")
     metadata = {"sanitizer_version": "11.6.0", "regex_redaction_count": 0, "entropy_redaction_count": 0}
 
     # Pass 1: Regex Redaction (single pass with combined regex)

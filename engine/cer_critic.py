@@ -114,6 +114,9 @@ def generate_strategic_constraint(failed_code: str, traceback: str, original_pro
             return f"CRITICAL STRATEGY SHIFT: {constraint}"
     except Exception as e:
         latency = time.time() - start_time
-        logger.error(f"AUDIT: CER_Critic failed (model={CRITIC_MODEL}, latency={latency:.2f}s, error={e})")
+        logger.error(
+            f"AUDIT: CER_Critic failed (model={CRITIC_MODEL}, latency={latency:.2f}s, error={e})",
+            exc_info=True,
+        )
         # P1: Verifier Degradation - Fail loudly instead of silent pass
         raise RuntimeError(f"CRITIC_UNAVAILABLE: Meta-Critic failed ({e}). Pipeline must route to REVIEW.")

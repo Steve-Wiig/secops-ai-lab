@@ -6,11 +6,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from typing import Any, Dict, List
 
 from engine.canonical_envelope import EventEnvelope, TrustLabels
 from engine.deterministic_dedup import cluster_alerts
 from engine.investigation_controller import run_investigation, InvestigationState
+from engine.observability import (
+    configure_structured_logging,
+    correlation_context,
+    get_correlation_id,
+    logger as obs_logger,
+)
+
+logger = logging.getLogger(__name__)
 
 _SECTION_SEPARATOR = "=" * 65
 
@@ -50,46 +59,71 @@ def _build_envelope(raw_payload: Dict[str, Any], source: str) -> EventEnvelope:
     )
 
 
-def _report_simulation_result(ctx: Any) -> None:
-    """Print the dry-run execution proposal and the deterministic policy decision.
+def _report_simulation_result(ctx: Any, cid: str) -> None:
+    """Log the dry-run execution proposal and the deterministic policy decision.
 
     Args:
         ctx: The completed investigation context, expected to expose a
             non-null `simulation_result` attribute.
+        cid: Correlation ID for request tracing.
     """
     simulation_result = ctx.simulation_result
-    print(f"\n  [EXECUTOR] DRY RUN PROPOSAL: {simulation_result.action_type.upper()}")
-    print(f"  [EXECUTOR] Target: {simulation_result.target_id}")
-    print(f"  [EXECUTOR] Blast Radius: {simulation_result.affected_critical_services} critical services affected.")
-    print(f"  [EXECUTOR] Rollback Plan: {simulation_result.rollback_plan}")
-    print(f"  [EXECUTOR] Live Mutation: {simulation_result.live_mutation} (HARD SAFETY GUARANTEE)")
+    logger.info(
+        "autopilot_simulation_result",
+        extra={"correlation_id": cid, "action_type": simulation_result.action_type,
+               "target_id": simulation_result.target_id,
+               "affected_critical_services": simulation_result.affected_critical_services,
+               "rollback_plan": simulation_result.rollback_plan,
+               "live_mutation": simulation_result.live_mutation},
+    )
 
     # DETERMINISTIC POLICY DECISION
     if simulation_result.affected_critical_services > 0:
-        print(f"\n  [POLICY]   DECISION: REVIEW_REQUIRED (Human approval needed due to blast radius)")
+        logger.info(
+            "autopilot_policy_decision",
+            extra={"correlation_id": cid, "decision": "REVIEW_REQUIRED",
+                   "reason": "Human approval needed due to blast radius"},
+        )
     else:
-        print(f"\n  [POLICY]   DECISION: ALLOW (Safe to execute in future phases)")
+        logger.info(
+            "autopilot_policy_decision",
+            extra={"correlation_id": cid, "decision": "ALLOW",
+                   "reason": "Safe to execute in future phases"},
+        )
 
 
-def _report_investigation_outcome(ctx: Any) -> None:
-    """Print the investigation results and resulting policy decision for a cluster.
+def _report_investigation_outcome(ctx: Any, cid: str) -> None:
+    """Log the investigation results and resulting policy decision for a cluster.
 
     Args:
         ctx: The completed investigation context returned by run_investigation.
+        cid: Correlation ID for request tracing.
     """
-    print(f"  [BRAIN]    Final State: {ctx.state.value}")
-    print(f"  [BRAIN]    Iterations used: {ctx.iterations}")
-    print(f"  [BRAIN]    Tool calls used: {ctx.tool_calls}")
+    logger.info(
+        "autopilot_investigation_outcome",
+        extra={"correlation_id": cid, "final_state": ctx.state.value,
+               "iterations": ctx.iterations, "tool_calls": ctx.tool_calls},
+    )
 
     if ctx.hypotheses:
-        print(f"  [BRAIN]    Final Hypothesis: {ctx.hypotheses[-1]}")
+        logger.info(
+            "autopilot_investigation_hypothesis",
+            extra={"correlation_id": cid, "hypothesis": ctx.hypotheses[-1]},
+        )
 
     if ctx.simulation_result:
-        _report_simulation_result(ctx)
+        _report_simulation_result(ctx, cid)
     elif ctx.state == InvestigationState.SAFE_STOP:
-        print(f"\n  [POLICY]   DECISION: SAFE_STOP (Budget exhausted or degraded mode)")
+        logger.info(
+            "autopilot_policy_decision",
+            extra={"correlation_id": cid, "decision": "SAFE_STOP",
+                   "reason": "Budget exhausted or degraded mode"},
+        )
     else:
-        print(f"\n  [POLICY]   DECISION: NO_ACTION_REQUIRED")
+        logger.info(
+            "autopilot_policy_decision",
+            extra={"correlation_id": cid, "decision": "NO_ACTION_REQUIRED"},
+        )
 
 
 def process_raw_alert(raw_json: Dict[str, Any], source: str) -> None:
@@ -103,33 +137,50 @@ def process_raw_alert(raw_json: Dict[str, Any], source: str) -> None:
         raw_json: The raw alert payload as received from the source system.
         source: Identifier of the originating system (e.g. "eve", "wazuh").
     """
-    print(f"\n{_SECTION_SEPARATOR}")
-    print(f"  [INTAKE] Received raw alert from {source.upper()}")
-    print(f"{_SECTION_SEPARATOR}")
+    cid = get_correlation_id()
+    logger.info(
+        "autopilot_alert_received",
+        extra={"correlation_id": cid, "source": source.upper()},
+    )
 
     # 1 & 2. Hash the raw payload for provenance and build/validate the envelope.
     envelope = _build_envelope(raw_json, source)
-    print(f"  [ENVELOPE] Validated. Event ID: {envelope.event_id}")
-    print(f"  [ENVELOPE] Trust Labels: {envelope.trust_labels.model_dump()}")
+    logger.info(
+        "autopilot_envelope_validated",
+        extra={"correlation_id": cid, "event_id": envelope.event_id,
+               "trust_labels": envelope.trust_labels.model_dump()},
+    )
 
     # 3. Deterministic Deduplication
     clusters: List[List[EventEnvelope]] = cluster_alerts([envelope])
-    print(f"  [DEDUP]    Grouped into {len(clusters)} investigation cluster(s).")
+    logger.info(
+        "autopilot_dedup_complete",
+        extra={"correlation_id": cid, "cluster_count": len(clusters)},
+    )
 
     # 4. The Investigation Loop
     for cluster in clusters:
-        print(f"\n  [BRAIN]    Starting investigation for cluster...")
+        logger.info(
+            "autopilot_investigation_start",
+            extra={"correlation_id": cid},
+        )
         ctx = run_investigation(cluster)
         # 5. The Policy Boundary & Safe Execution
-        _report_investigation_outcome(ctx)
+        _report_investigation_outcome(ctx, cid)
 
-    print(f"\n  [AUDIT]    Investigation chain complete and hashed.")
-    print(f"{_SECTION_SEPARATOR}\n")
+    logger.info(
+        "autopilot_investigation_chain_complete",
+        extra={"correlation_id": cid},
+    )
 
 
 def main() -> None:
     """Boot the SOC Autopilot MVP spine and process a couple of mock alerts."""
-    print("\n* * * BOOTING SOC AUTOPILOT MVP SPINE * * *")
+    cid = get_correlation_id()
+    logger.info(
+        "autopilot_spine_boot",
+        extra={"correlation_id": cid},
+    )
 
     # Mock Suricata EVE alert
     suricata_c2_alert = {
@@ -153,4 +204,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    configure_structured_logging()
+    with correlation_context() as _cid:
+        main()

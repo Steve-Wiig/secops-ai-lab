@@ -44,8 +44,8 @@ def get_db(db_path: str) -> sqlite3.Connection:
         ensure_queue_schema(conn) # Delegate to canonical queue authority
         return conn
     except Exception as e:
-        logger.error(f"DB_ERROR: {e}")
-        raise RuntimeError(f"Failed to connect to database: {e}")
+        logger.error(f"DB_ERROR: {e}", exc_info=True)
+        raise RuntimeError(f"Failed to connect to database: {e}") from e
 
 def heartbeat(
     conn: sqlite3.Connection,
@@ -66,7 +66,7 @@ def heartbeat(
             queue_manager.cursor = conn.cursor()
         queue_manager.heartbeat(job_id)
     except Exception as e:
-        logger.error(f"HEARTBEAT_FAIL: {e}")
+        logger.error(f"HEARTBEAT_FAIL: {e}", exc_info=True)
 
 def reap_stale(conn: sqlite3.Connection, queue_manager=None) -> None:
     """Delegate stale-job recovery to canonical queue authority."""
@@ -339,5 +339,6 @@ if __name__ == "__main__":
         run_worker(config)
     except KeyboardInterrupt:
         pass
-    except Exception:
-        raise RuntimeError('Worker failed')
+    except Exception as e:
+        logger.error(f"Worker failed: {e}", exc_info=True)
+        raise RuntimeError('Worker failed') from e

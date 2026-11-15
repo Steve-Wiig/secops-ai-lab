@@ -17,6 +17,8 @@ from typing import Mapping, Sequence, Optional
 import os
 import logging
 
+logger = logging.getLogger(__name__)
+
 from engine.openrouter_catalog import (
     free_models,
     free_only_enabled,
@@ -121,7 +123,7 @@ class OpenRouterCatalog(ProviderCatalogABC):
                     logging.warning("OpenRouter free-only mode requires catalog data but none provided; skipping.")
                     return providers
             except Exception:
-                logging.warning("OpenRouter free-only mode requires catalog data but none provided; skipping.")
+                logger.exception("aider_provider_openrouter_catalog_failed")
                 return providers
 
         model = _select_openrouter_model(env, catalog_data=catalog)
@@ -298,4 +300,13 @@ def resolve_aider_providers(
             GeminiCatalog(),
         ])
 
-    return tuple(catalog.list_available(env))
+    providers = tuple(catalog.list_available(env))
+    if not providers:
+        logging.debug(
+            "resolve_aider_providers: no providers available "
+            "(cloud_enabled=%s, openrouter_key=%s, gemini_key=%s)",
+            _cloud_enabled(env),
+            bool(env.get("OPENROUTER_API_KEY", "").strip()),
+            bool(env.get("GEMINI_API_KEY", "").strip()),
+        )
+    return providers

@@ -13,10 +13,16 @@ import sqlite3
 import argparse
 import sys
 import os
+import logging
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Generator, Optional
+
+from engine.errors import SocAutopilotError
+from engine.observability import record_quota_consumption
+
+logger = logging.getLogger(__name__)
 
 
 def _get_default_db_path() -> str:
@@ -47,7 +53,7 @@ class _ThreadLocalConnectionCache(threading.local):
 _thread_local = _ThreadLocalConnectionCache()
 
 
-class QuotaLedgerError(Exception):
+class QuotaLedgerError(SocAutopilotError):
     """Base exception for quota ledger errors."""
     pass
 
@@ -60,9 +66,8 @@ class QuotaExceededError(QuotaLedgerError):
 class QuotaAdapterNotFoundError(QuotaLedgerError):
     """Raised when an adapter is not found in the ledger.
 
-    Note: This exception is reserved for future use. Currently,
-    `check_quota` returns False rather than raising this when an
-    adapter is not found in the ledger.
+    Distinguishes "adapter unknown" from "quota exceeded" (which returns
+    False) so callers can handle each case differently.
     """
     pass
 
@@ -296,10 +301,10 @@ def check_quota(adapter_id: str, estimated_tokens: int, db_path: Optional[str] =
         db_path: Optional database path for testing.
 
     Returns:
-        True if the usage is within limits, False otherwise (including when
-        the adapter is not found in the ledger).
+        True if the usage is within limits, False if quota is exceeded.
 
     Raises:
+        QuotaAdapterNotFoundError: If the adapter is not found in the ledger.
         QuotaLedgerError: If a database error occurs during the quota check.
     """
     try:
@@ -314,7 +319,8 @@ def check_quota(adapter_id: str, estimated_tokens: int, db_path: Optional[str] =
             row = cursor.fetchone()
 
         if not row:
-            return False
+            logger.warning("check_quota: adapter '%s' not found in quota_ledger", adapter_id)
+            raise QuotaAdapterNotFoundError(f"Adapter '{adapter_id}' not found in quota_ledger")
 
         daily_limit, job_limit, tokens_used_today, last_reset_date = row
         effective_usage = _get_effective_daily_usage(tokens_used_today, last_reset_date, today)
@@ -338,7 +344,10 @@ def record_usage(adapter_id: str, tokens_used: int, db_path: Optional[str] = Non
     Raises:
         ApprovalValidationError: If approval_token is provided but invalid.
         QuotaLedgerError: If database error occurs.
+        ValueError: If tokens_used is negative.
     """
+    if tokens_used < 0:
+        raise ValueError("tokens_used cannot be negative")
     try:
         with get_db_connection(db_path) as conn:
             cursor = conn.cursor()
@@ -346,13 +355,13 @@ def record_usage(adapter_id: str, tokens_used: int, db_path: Optional[str] = Non
             timestamp = datetime.now(timezone.utc).isoformat()
 
             cursor.execute(
-                "SELECT tokens_used_today, last_reset_date FROM quota_ledger WHERE adapter_id = ?",
+                "SELECT daily_limit, tokens_used_today, last_reset_date FROM quota_ledger WHERE adapter_id = ?",
                 (adapter_id,)
             )
             row = cursor.fetchone()
 
             if row:
-                tokens_used_today, last_reset_date = row
+                daily_limit, tokens_used_today, last_reset_date = row
                 previous_total = tokens_used_today if last_reset_date == today else 0
                 new_total = previous_total + tokens_used
 
@@ -369,6 +378,13 @@ def record_usage(adapter_id: str, tokens_used: int, db_path: Optional[str] = Non
                     "INSERT INTO quota_audit (adapter_id, timestamp, tokens_delta, operation, previous_total, new_total, approval_token, approval_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (adapter_id, timestamp, tokens_used, 'usage', previous_total, new_total, approval_token, approval_id)
                 )
+                # Emit quota consumption observability metric after successful DB update.
+                try:
+                    remaining = max(0, daily_limit - new_total)
+                    record_quota_consumption(tokens_used, adapter_id, remaining)
+                except Exception:
+                    # Observability must never cause a usage recording to fail.
+                    pass
     except sqlite3.Error as e:
         raise QuotaLedgerError(f"Database error during usage recording: {e}") from e
 

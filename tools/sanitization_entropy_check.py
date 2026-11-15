@@ -18,12 +18,15 @@ were missed in the first pass.
 
 import sys
 import argparse
+import logging
+import os
 import re
 import math
 import collections
-import os
 import io
 from typing import List, Iterator, TextIO
+
+logger = logging.getLogger(__name__)
 
 # Threshold tuned for base64 (max 6.0 bits/char) vs hex (max 4.0 bits/char);
 # 4.5 catches base64-encoded secrets but allows hex-encoded data and normal text.
@@ -313,6 +316,7 @@ def main(input_data: str) -> int:
         return 0
 
     except Exception:
+        logger.exception("sanitization_entropy_check_unexpected_error")
         return 2
 def main_stream(input_stream: TextIO) -> int:
     """Execute two-pass sanitization verification on a stream.

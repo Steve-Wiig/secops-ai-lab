@@ -1,20 +1,23 @@
 import sqlite3
 import hashlib
 import yaml
+import threading
 from typing import Dict, Optional, Any
 
+from engine.errors import SocAutopilotError
 
-class AdapterNotFoundError(Exception):
+
+class AdapterNotFoundError(SocAutopilotError):
     """Raised when an adapter is not found in the registry."""
     pass
 
 
-class InvalidStatusError(Exception):
+class InvalidStatusError(SocAutopilotError):
     """Raised when an adapter has an invalid status."""
     pass
 
 
-class DatabaseError(Exception):
+class DatabaseError(SocAutopilotError):
     """Raised when a database operation fails."""
     pass
 
@@ -26,12 +29,10 @@ class ModelRegistryClient:
     and provides methods for retrieving adapter information and verifying
     file integrity against stored SHA256 hashes.
 
-    This class is not thread-safe. Each thread must create its own instance.
-    Sharing an instance across threads requires external synchronization.
+    This class is thread-safe for connection access. All database connection
+    creation and access is guarded by an internal threading.Lock.
 
-    The database connection uses `check_same_thread=False` to allow the
-    connection to be used if the instance is passed between threads, but
-    concurrent access from multiple threads is not safe without external locking.
+    Each thread can safely share a single ModelRegistryClient instance.
 
     Attributes:
         db_path: Path to the SQLite database file.
@@ -55,13 +56,12 @@ class ModelRegistryClient:
 
         Note:
             The database connection is established lazily on first use via
-            `_get_connection()`. The connection uses `check_same_thread=False`
-            to allow the connection to be used if the instance is passed between
-            threads, but the class itself is not thread-safe. Each thread should
-            create its own instance.
+            `_connection`. Connection access is guarded by an internal
+            threading.Lock, making the class thread-safe for concurrent use.
         """
         self.db_path = db_path
         self._conn: sqlite3.Connection = None
+        self._lock = threading.RLock()
         self._routing_config_path = routing_config_path
         self._routing_config: Optional[Dict[str, str]] = routing_config
         self._adapter_cache: Dict[str, Dict[str, Any]] = {}
@@ -132,13 +132,13 @@ class ModelRegistryClient:
             An active sqlite3.Connection with row_factory set to sqlite3.Row.
 
         Note:
-            This property is not thread-safe. Concurrent access from multiple
-            threads may result in multiple connections being created.
-            Each thread should use its own ModelRegistryClient instance.
+            Thread-safe: connection creation and access are guarded by
+            self._lock. Concurrent access from multiple threads is safe.
         """
-        if self._conn is None:
-            self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
-            self._conn.row_factory = sqlite3.Row
+        with self._lock:
+            if self._conn is None:
+                self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+                self._conn.row_factory = sqlite3.Row
         return self._conn
 
     def get_adapter(self, task_type: str) -> Dict[str, Any]:
@@ -172,41 +172,42 @@ class ModelRegistryClient:
             sharing the same instance may result in race conditions.
             Each thread should use its own ModelRegistryClient instance.
         """
-        if task_type in self._adapter_cache:
-            return self._adapter_cache[task_type]
+        with self._lock:
+            if task_type in self._adapter_cache:
+                return self._adapter_cache[task_type]
 
-        adapter_id = self.routing_config.get(task_type)
-        if not adapter_id:
-            raise AdapterNotFoundError(f"No adapter configured for task type: {task_type}")
+            adapter_id = self.routing_config.get(task_type)
+            if not adapter_id:
+                raise AdapterNotFoundError(f"No adapter configured for task type: {task_type}")
 
-        # Check secondary cache keyed by adapter_id to avoid redundant database queries
-        # when multiple task_types map to the same adapter_id
-        if adapter_id in self._adapter_id_cache:
-            result = self._adapter_id_cache[adapter_id]
-            self._adapter_cache[task_type] = result
-            return result
+            # Check secondary cache keyed by adapter_id to avoid redundant database queries
+            # when multiple task_types map to the same adapter_id
+            if adapter_id in self._adapter_id_cache:
+                result = self._adapter_id_cache[adapter_id]
+                self._adapter_cache[task_type] = result
+                return result
 
-        try:
-            conn = self._connection
-            cursor = conn.cursor()
-            cursor.execute(
-                "SELECT adapter_id, adapter_sha256, status FROM model_registry WHERE adapter_id = ?",
-                (adapter_id,)
-            )
-            row = cursor.fetchone()
+            try:
+                conn = self._connection
+                cursor = conn.cursor()
+                cursor.execute(
+                    "SELECT adapter_id, adapter_sha256, status FROM model_registry WHERE adapter_id = ?",
+                    (adapter_id,)
+                )
+                row = cursor.fetchone()
 
-            if not row:
-                raise AdapterNotFoundError(f"Adapter not found in registry: {adapter_id}")
+                if not row:
+                    raise AdapterNotFoundError(f"Adapter not found in registry: {adapter_id}")
 
-            if row['status'] not in self.VALID_STATUSES:
-                raise InvalidStatusError(f"Invalid adapter status: {row['status']} for adapter: {adapter_id}")
+                if row['status'] not in self.VALID_STATUSES:
+                    raise InvalidStatusError(f"Invalid adapter status: {row['status']} for adapter: {adapter_id}")
 
-            result = {"adapter_id": row['adapter_id'], "sha256": row['adapter_sha256'], "status": row['status']}
-            self._adapter_cache[task_type] = result
-            self._adapter_id_cache[adapter_id] = result
-            return result
-        except sqlite3.Error as e:
-            raise DatabaseError(f"Database error retrieving adapter {adapter_id}: {e}")
+                result = {"adapter_id": row['adapter_id'], "sha256": row['adapter_sha256'], "status": row['status']}
+                self._adapter_cache[task_type] = result
+                self._adapter_id_cache[adapter_id] = result
+                return result
+            except sqlite3.Error as e:
+                raise DatabaseError(f"Database error retrieving adapter {adapter_id}: {e}")
 
     def verify_integrity(self, adapter_data: Dict[str, Any], file_path: str) -> Optional[bool]:
         """Verify the SHA256 integrity of an adapter file.

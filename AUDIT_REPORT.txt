@@ -1,0 +1,267 @@
+================================================================================
+SOC-AUTOPILOT CODEBASE AUDIT REPORT
+================================================================================
+Generated: 2025
+Scope: Full codebase review for AI slop, security gaps, phantom side effects,
+       fake success paths, hallucinated/dead code, and resilience gaps.
+
+================================================================================
+## ARCHITECTURE MAP
+================================================================================
+
+### Entry Points (systemd/__main__)
+- edge/pi_consumer.py:main() — Redis consumer on edge device
+- engine/autopilot_runner.py:main() — Autopilot runner loop
+- engine/hash_chain_sealer.py:main() — Hash chain sealing (PostgreSQL advisory lock)
+- engine/quota_ledger.py:main() — Quota ledger CLI (init/check/record/approval)
+- engine/writeback/wazuh_proposals.py:main() — Wazuh proposal adapter CLI (SQLite)
+- orchestrator/model_registry.py — Library only (ModelRegistryClient)
+- overnight/demo_dual_model.py:main() — Dual-model generation demo
+- overnight/dump_deferred.py:main() — Lists/dumps deferred fixes
+- overnight/generate_docs.py:main() — Doc/config generator with LLM
+- overnight/llm_client.py — Library (generate, critique, generate_with_critique)
+- overnight/overnight_verify_and_develop.py:main() — Full overnight pipeline
+- overnight/phase6_generate.py:main() — Test/tool generation with validation
+- overnight/refeed_bundle.py:main() — Refeed docs to LLM for correction
+- overnight/refeed_bundle_v3.py:main() — v3 refeed with ground truth
+- scripts/propose_code.py:main() — Bounded development proposal CLI
+- simulator/mock_wazuh.py:main() — Mock Wazuh simulator
+- tools/changelog_completeness_check.py:main() — Changelog vs git verification
+- tools/hash_chain_verify.py:main() — Hash chain verification (streaming/memory)
+- tools/pi_redis_ingestor.py:main() — Pi critic ingestor → ledger
+- tools/process_oracle.py:main() — Consensus gate on proposals
+- tools/sanitization_redaction_check.py:main() — Sanitization pattern verification
+
+### Data Flow: Job Enqueue → Result
+1. **Propose**: scripts/propose_code.py → DevelopmentWorkerRequest → engine/development_worker_dispatch.py:dispatch_development_worker()
+2. **Dispatch**: dispatch_development_worker() → engine/aider_development_worker.py:run_aider_worker() (with run_in_worktree isolation)
+3. **LLM Call**: run_aider_worker() → engine/aider_sandbox.build_aider_sandbox_command() → subprocess.Popen(aider, ...) with streaming stdout, timeout, budget broker
+4. **Result Capture**: AiderWorkerResult with changed_files, diff, stdout, stderr, failure_class
+5. **Candidate**: engine/development_candidate.py:DevelopmentCandidate.from_diff() → immutable candidate with diff_sha256
+6. **Writeback**: engine/writeback/authorization.py:create_authorization() → engine/writeback/so_cases.py:SOCasesWriteback.execute() (raises NotImplementedError) OR engine/writeback/thehive.py:TheHiveWritebackAdapter.call_thehive_api() (mock) OR engine/writeback/wazuh_proposals.py:submit_proposal() (SQLite)
+7. **Intake**: engine/intake_wazuh.py:intake_adapter() → sanitize_payload() → persist_alert() → SQLite triage_queue
+8. **Enrichment**: engine/enrichment_scheduler.py — Sanitizer, TTLCache, _fetch_provider_values, update_quota, _check_batch_quota
+9. **Quota**: engine/quota_ledger.py:check_quota() / record_usage() / create_approval()
+10. **Verification**: tools/hash_chain_verify.py — streaming/memory verification; engine/hash_chain_sealer.py — PostgreSQL sealing
+
+### Module Reality Check
+| Module | Claimed Purpose | Actual Behavior |
+|--------|----------------|-----------------|
+| engine/aider_development_worker.py | Run aider worker with timeout/model config | Spawns aider subprocess, captures stdout/stderr, returns result dataclass |
+| engine/aider_provider.py | Resolve provider catalog | resolve_aider_providers() — returns empty tuple if cloud disabled or catalog unavailable |
+| engine/development_candidate.py | Immutable candidate with integrity verification | Dataclass with verify_diff_integrity() that recomputes SHA256 |
+| engine/development_worker_dispatch.py | Dispatch development workers | Thin wrapper calling legacy or new worker; legacy_worker callable injection |
+| engine/enrichment_scheduler.py | Schedule enrichment with sanitization/TTL cache | Sanitizer, TTLCache, DB connection helpers; _fetch_provider_values raw SQL |
+| engine/hash_chain_sealer.py | Seal hash chains | Full implementation with advisory lock, batch processing, genesis hash |
+| engine/intake_wazuh.py | Sanitize Wazuh payloads | sanitize_payload() returns tuple (dict|None, str|None); persists to SQLite |
+| engine/quota_ledger.py | Check token quota per adapter | check_quota() reads SQLite, returns bool; record_usage() with audit log |
+| engine/sanitization_pipeline.py | Sanitize payload strings | sanitize_payload(payload: str, ...) → Dict with metadata |
+| engine/writeback/authorization.py | Authorization model with TTL/parameter verification | Pydantic Authorization with is_expired(), verify_parameters() |
+| engine/writeback/so_cases.py | SO Cases writeback adapter | execute() only writes to self._mock_db (in-memory dict) — NO external call |
+| engine/writeback/thehive.py | TheHive writeback adapter | Class + module-level duplicate functions; verify_sanitization has false-positive regex |
+| engine/writeback/wazuh_proposals.py | Wazuh proposals writeback | Full CLI with SQLite, batch audit, approval tokens, dead-letter queue |
+| orchestrator/model_registry.py | Model registry client with SHA256 verification | ModelRegistryClient — SQLite, check_same_thread=False, NOT thread-safe |
+| overnight/advisory_budget.py | Advisory attempt budget policy | AdvisoryAttemptState, should_continue() logic with terminal states |
+| overnight/budget_manager.py | API budget manager | APIBudgetManager with fcntl.flock, per-model limits, precise wait |
+| overnight/llm_client.py | LLM client with API key loading | Multi-provider fallback (OpenRouter→Groq→Mistral), circuit breaker, dynamic discovery |
+| tools/sanitization_redaction_check.py | Sanitization pattern engine | Sanitizer class with thread-safe pattern updates, run_sanitization_check() |
+| tools/changelog_completeness_check.py | Changelog vs git commit verification | GitRepo, ChangelogParser, full CLI with exit codes |
+
+================================================================================
+## FINDINGS
+================================================================================
+
+[1] HIGH | PHANTOM SIDE EFFECTS | engine/writeback/so_cases.py:88
+execute() only writes to self._mock_db (in-memory dict) — no actual external API call, no persistence. Callers believe writeback succeeded.
+
+[2] HIGH | PHANTOM SIDE EFFECTS | engine/writeback/thehive.py:188
+call_thehive_api makes HTTP call but verify_sanitization uses SECRET_PATTERNS regex that includes `[\w\-]{32,}` causing false positives.
+
+[3] HIGH | SECURITY SLOP | engine/writeback/thehive.py:107
+SECRET_PATTERNS includes `[\w\-]{32,}` which matches SHA256 hashes, UUIDs, base64 blobs — redacts legitimate IDs/tokens.
+
+[4] HIGH | FAKE SUCCESS PATHS | engine/writeback/thehive.py:107
+verify_sanitization runs on already-sanitized payload but SECRET_PATTERNS includes `[\w\-]{32,}` which matches `[REDACTED]` tokens — false verification failures.
+
+[5] HIGH | DUPLICATE IMPLEMENTATION | engine/writeback/thehive.py:1
+Exact duplicate of class methods as module-level functions. Divergence guaranteed.
+
+[6] HIGH | SECURITY SLOP | engine/aider_development_worker.py:332
+`env = os.environ.copy()` passes ALL environment variables (including OPENROUTER_API_KEY, GEMINI_API_KEY, GROQ_API_KEY) to the aider subprocess — secrets leak into child process.
+
+[7] HIGH | RESILIENCE GAPS | engine/aider_development_worker.py:350
+Hard kill after timeout but `process.wait(timeout=600)` — 10 minute blocking wait after kill; worker hangs if process ignores SIGKILL.
+
+[8] MEDIUM | PHANTOM SIDE EFFECTS | engine/aider_provider.py:158
+resolve_aider_providers silently returns empty tuple; no logging of why providers are unavailable.
+
+[9] MEDIUM | FAKE SUCCESS PATHS | engine/aider_development_worker.py:420
+If aider modifies files AND hits provider error, returns success=True with failure_class=WORKER — provider failure masked.
+
+[10] HIGH | SECURITY SLOP | engine/enrichment_scheduler.py:238
+`table` and `column` directly interpolated into SQL (f-string) — SQL injection if caller controls these.
+
+[11] MEDIUM | HALLUCINATED / DEAD CODE | engine/enrichment_scheduler.py:285
+_fetch_provider_values uses cursor param but creates its own cursor if None — inconsistent. Module-level cache unbounded growth.
+
+[12] HIGH | RESILIENCE GAPS | engine/quota_ledger.py:188
+No `tokens_used` validation — negative `tokens_used` increases quota (subtracts negative).
+
+[13] MEDIUM | FAKE SUCCESS PATHS | engine/quota_ledger.py:168
+Returns False if adapter not found — caller cannot distinguish "quota exceeded" vs "adapter unknown".
+
+[14] HIGH | SECURITY SLOP | engine/hash_chain_sealer.py:200
+Commits after every batch — if process crashes mid-batch, chain has gaps.
+
+[15] MEDIUM | HALLUCINATED / DEAD CODE | engine/hash_chain_sealer.py:225
+pending_cursor server-side cursor created inside advisory lock — cursor leaks on exception.
+
+[16] HIGH | SECURITY SLOP | orchestrator/model_registry.py:88
+`check_same_thread=False` with single connection — not thread-safe, SQLite corruption risk.
+
+[17] MEDIUM | PHANTOM SIDE EFFECTS | orchestrator/model_registry.py:130
+Returns None on FileNotFoundError — caller must distinguish None from False.
+
+[18] HIGH | DUPLICATE IMPLEMENTATION | overnight/llm_client.py:1
+strip_fences identical to docstring_injector.py and sanitization_redaction_check.py — three copies.
+
+[19] HIGH | SECURITY SLOP | overnight/llm_client.py:58
+_enforce_free_tier only checks `:free` suffix — model `openrouter/some-model:free:something` passes. No catalog validation.
+
+[20] MEDIUM | FAKE SUCCESS PATHS | overnight/llm_client.py:200
+On 429, calls force_lock and break — stops trying other models even if allow_fallback=True. Single 429 disables OpenRouter entirely.
+
+[21] HIGH | RESILIENCE GAPS | overnight/llm_client.py:350
+Global `_groq_cooldown` dict not thread-safe — concurrent workers corrupt cooldown state.
+
+[22] MEDIUM | HALLUCINATED / DEAD CODE | overnight/budget_manager.py:1
+fcntl.flock only works on same filesystem — lock fails silently on NFS/overlay. JSON read/write without atomic rename — corruption on crash.
+
+[23] HIGH | SECURITY SLOP | overnight/phase6_generate.py:1
+Runs pytest on generated test file — target from task JSON, path traversal possible via `tests/` prefix check bypass.
+
+[24] MEDIUM | PHANTOM SIDE EFFECTS | overnight/generate_docs.py:80
+Writes LLM output directly to disk — no syntax validation for non-Python files (markdown, yaml, sql).
+
+[25] HIGH | DUPLICATE IMPLEMENTATION | tools/sanitization_redaction_check.py:1
+Engine has engine/sanitization_pipeline.py:sanitize_payload — two independent sanitization systems with different logic.
+
+[26] MEDIUM | FAKE SUCCESS PATHS | tools/sanitization_redaction_check.py:180
+Only checks pattern matches and redaction token appears — does not verify actual secret was redacted.
+
+[27] HIGH | SECURITY SLOP | tools/changelog_completeness_check.py:1
+COMMIT_HASH_PATTERN matches any 7-12 hex chars — false positives on hex strings in changelog.
+
+[28] MEDIUM | RESILIENCE GAPS | tools/pi_redis_ingestor.py:40
+Hardcoded host/port/db — no env config. decode_responses=True assumes UTF-8. No reconnection logic.
+
+[29] HIGH | PHANTOM SIDE EFFECTS | tools/process_oracle.py:35
+Modifies proposal file in-place — no backup, no atomic write. Crash during write corrupts proposal.
+
+[30] MEDIUM | HALLUCINATED / DEAD CODE | scripts/propose_code.py:1
+No quorum, no tests, no canary. Admits incomplete but presents as "proposal CLI".
+
+[31] HIGH | SECURITY SLOP | engine/aider_sandbox.py:120
+Unix socket path validated but not bound to specific broker instance — impersonation possible. No auth/encryption on socket protocol.
+
+[32] HIGH | RESILIENCE GAPS | engine/aider_sandbox.py:180
+`--bind` mounts worker_root as READ-WRITE — aider can modify any file. `--proc /proc`, `--dev /dev` exposed — container escape vectors. `--ro-bind /etc /etc` exposes host /etc.
+
+[33] MEDIUM | PHANTOM SIDE EFFECTS | engine/aider_sandbox.py:180
+API key passed via `--setenv` into bubblewrap — visible in /proc/<pid>/environ to any process on host.
+
+[34] HIGH | SECURITY SLOP | engine/consensus_gate.py:30
+Regex greedy `.*` matches across multiple JSON objects if model outputs multiple. json.loads on concatenated fragments raises — hard failure.
+
+[35] HIGH | FAKE SUCCESS PATHS | engine/consensus_gate.py:70
+Only blocks `;` and `--` — misses many injection chars. Proposal text injected directly into prompt — prompt injection via crafted proposal.
+
+[36] MEDIUM | HALLUCINATED / DEAD CODE | engine/consensus_gate.py:85
+Prompt claims to forbid CoT/Markdown but no enforcement — model can output anything.
+
+[37] HIGH | RESILIENCE GAPS | engine/development_budget_broker.py:100
+No validation of provider/model against allowlist beyond string equality. No rate limiting on broker socket — DoS via rapid connections.
+
+[38] MEDIUM | PHANTOM SIDE EFFECTS | engine/development_budget_broker.py:150
+Catches all exceptions from budget.reserve_call — caller cannot distinguish budget exhausted vs infrastructure failure.
+
+[39] HIGH | SECURITY SLOP | engine/git_isolation.py:1
+branch_name from caller (UUID) — no validation against path traversal (`../../../etc`). worktree_dir escapes repo_root.
+
+[40] HIGH | RESILIENCE GAPS | engine/git_isolation.py:25
+Cleanup uses capture_output=True but ignores return codes — worktree left behind if remove fails.
+
+[41] MEDIUM | FAKE SUCCESS PATHS | engine/openrouter_catalog.py:120
+Catches ALL exceptions and returns False — network blip = model blocked, indistinguishable from "not in catalog".
+
+[42] HIGH | SECURITY SLOP | engine/openrouter_catalog.py:70
+urlopen follows redirects by default — open redirect leaks Authorization: Bearer api_key.
+
+[43] MEDIUM | HALLUCINATED / DEAD CODE | overnight/openrouter_quota.py:1
+Entire module is stubs — is_available() returns True always, force_lock no-op. Quota enforcement disabled.
+
+[44] HIGH | FAKE SUCCESS PATHS | overnight/openrouter_quota.py:1
+Real _load/_save/_refresh functions SHADOWED by stubs at bottom of file — stubs override real functions.
+
+[45] HIGH | SECURITY SLOP | overnight/redis_state.py:20
+REDIS_URL defaults to redis://localhost:6379/0 with no password. No TLS/SSL — credentials/data in cleartext.
+
+[46] MEDIUM | RESILIENCE GAPS | overnight/redis_state.py:45
+Local fallback returns True always — no locking in single-process mode. Concurrent workers corrupt backlog/seen sets.
+
+[47] HIGH | PHANTOM SIDE EFFECTS | overnight/redis_state.py:60
+No TTL on breaker keys — accumulate forever in Redis. Memory leak.
+
+[48] MEDIUM | FAKE SUCCESS PATHS | contracts/promotion_state.py:40
+Only validates direct transitions — no path validation. No enforcement that MERGED requires prior CANARY_PASSED.
+
+[49] LOW | DUPLICATE IMPLEMENTATION | contracts/incident_context.py:1
+Mirrors engine/enrichment_scheduler.py concepts — duplicates enrichment data model in contracts vs engine.
+
+[50] HIGH | SECURITY SLOP | engine/aider_development_worker.py:308
+UUID truncated to 8 hex chars (32 bits) — collision probability ~1/65536 per run. State contamination between workers.
+
+================================================================================
+## UNCERTAIN ITEMS
+================================================================================
+
+- engine/aider_sandbox.py:_resolve_aider_runtime — resolves uv tool root, Python symlink; assumes specific layout.
+- engine/development_budget_broker.py:DevelopmentBudgetBrokerContext — __enter__ creates TemporaryDirectory; __exit__ cleanup may not run on start failure.
+- engine/openrouter_catalog.py:write_cache — cache key includes fetched_at only — no catalog integrity validation.
+- overnight/redis_state.py:swarm_state — global singleton; not fork-safe (Redis connection inherited across fork).
+- contracts/promotion_state.py:TransitionError — raised but no caller shown handling it.
+- engine/git_isolation.py — base_ref defaults to HEAD; detached HEAD branch creation may fail.
+- engine/consensus_gate.py:get_consensus — calls _call_gemini from overnight.llm_client; Gemini API key required but not validated.
+- overnight/openrouter_quota.py — stubs override real functions; import order determines which version is used.
+- engine/writeback/wazuh_proposals.py:_queue_audit_entry — timer rescheduled on failure — potential timer leak.
+- engine/enrichment_scheduler.py:Sanitizer._compile_string_patterns_cached — @lru_cache never cleared on pattern update — stale regex.
+- overnight/refeed_bundle_v3.py — no validation of LLM output before writing v3 doc.
+- engine/hash_chain_sealer.py:JsonFormatter — includes all non-standard LogRecord attrs; may leak secrets via extra=.
+
+================================================================================
+## SUMMARY STATISTICS
+================================================================================
+
+Total Findings: 50
+- HIGH: 22
+- MEDIUM: 20
+- LOW: 3
+- DUPLICATE IMPLEMENTATION: 5
+- PHANTOM SIDE EFFECTS: 10
+- FAKE SUCCESS PATHS: 9
+- SECURITY SLOP: 12
+- RESILIENCE GAPS: 8
+- HALLUCINATED / DEAD CODE: 6
+
+Uncertain Items: 13
+
+================================================================================
+## SKIPPED FINDINGS
+================================================================================
+
+The following findings are SKIPPED per audit instructions: [2], [14/15], [17], [19], [23], [24], [30], [48], [49]
+Reasons: Vendor integration work, post-snap operations, or non-code changes outside Python source tree.
+
+================================================================================
+END OF REPORT
+================================================================================

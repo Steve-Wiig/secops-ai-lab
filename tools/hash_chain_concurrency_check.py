@@ -29,9 +29,12 @@ import time
 import argparse
 import os
 import random
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import List, Optional
+
+logger = logging.getLogger(__name__)
 
 
 # soc-autopilot: Hash Chain Integrity Constraints
@@ -114,6 +117,7 @@ def worker(ledger: HashChainLedger, results: List[Optional[int]]) -> None:
         idx = ledger.append_hash(h)
         results.append(idx)
     except Exception:  # pylint: disable=broad-except
+        logger.exception("hash_chain_concurrency_append_failed")
         results.append(None)
 
 
