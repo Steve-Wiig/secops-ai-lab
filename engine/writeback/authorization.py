@@ -66,19 +66,6 @@ def parse_writeback_authorization(data: dict) -> Authorization:
     """Parse and validate writeback authorization from dict."""
     return Authorization(**data)
 
-def issue_writeback_authorization(
-    decision_id: str = "test-decision",
-    incident_id: str = "test-incident",
-    action: str = "NO_ACTION",
-    target: str = "so_cases",
-    parameters: dict = None,
-    ttl_minutes: int = 5,
-    **kwargs
-) -> Authorization:
-    """Highly permissive alias for create_authorization to maintain compatibility with existing tests."""
-    if parameters is None:
-        parameters = {}
-    return create_authorization(decision_id, incident_id, action, target, parameters, ttl_minutes)
 
 
 # Backward compatibility alias for thehive module

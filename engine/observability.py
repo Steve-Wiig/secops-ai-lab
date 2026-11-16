@@ -514,6 +514,7 @@ def run_all_health_checks(
     quota_db_path: str | os.PathLike[str] | None = None,
     budget_socket_path: str | os.PathLike[str] | None = None,
     check_openrouter: bool = True,
+    check_gemini: bool = True,
 ) -> Dict[str, Any]:
     """Run all configured health checks and return an aggregated report.
 
@@ -533,6 +534,20 @@ def run_all_health_checks(
 
     if budget_socket_path is not None:
         results.append(health_budget_broker(budget_socket_path))
+
+    if check_gemini:
+        try:
+            from engine.consensus_gate import health_gemini
+            results.append(health_gemini())
+        except Exception:
+            results.append({
+                "component": "gemini",
+                "status": HealthStatus.UNHEALTHY,
+                "latency_ms": 0,
+                "error_type": "check_failed",
+                "error_message": "Gemini health check failed",
+                "checked_at": datetime.now(timezone.utc).isoformat(),
+            })
 
     overall = HealthStatus.HEALTHY
     for r in results:

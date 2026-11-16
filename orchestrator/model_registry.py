@@ -1,10 +1,13 @@
 import sqlite3
 import hashlib
+import logging
 import yaml
 import threading
 from typing import Dict, Optional, Any
 
 from engine.errors import SocAutopilotError
+
+logger = logging.getLogger(__name__)
 
 
 class AdapterNotFoundError(SocAutopilotError):
@@ -141,16 +144,25 @@ class ModelRegistryClient:
                 self._conn.row_factory = sqlite3.Row
         return self._conn
 
-    def get_adapter(self, task_type: str) -> Dict[str, Any]:
+    def get_adapter(self, task_type: str, adapter_path: Optional[str] = None) -> Dict[str, Any]:
         """Retrieve adapter information for a given task type.
 
         Looks up the adapter ID from the routing configuration, then queries
         the model_registry table for the adapter's metadata. Results are cached
         per task_type to avoid repeated database queries.
 
+        Integrity behavior (defensive, fail-closed on tampering, no outage on missing hash):
+        - sha256 present AND adapter_path provided AND verification passes   -> proceed normally.
+        - sha256 present AND adapter_path provided AND verification fails    -> raise DatabaseError (reject tampered adapter).
+        - sha256 absent/None/empty                                            -> log warning naming the adapter, then proceed (existing rows may be unpopulated).
+        - sha256 present but adapter_path not provided                        -> proceed (no file to verify against).
+
         Args:
             task_type: The task type to look up in the routing configuration
                 (e.g., "triage_analysis", "threat_classification").
+            adapter_path: Optional path to the adapter binary file on disk.
+                When provided and a sha256 hash is stored, the file's SHA256
+                is verified against the stored hash.
 
         Returns:
             A dictionary containing the following keys:
@@ -164,8 +176,8 @@ class ModelRegistryClient:
                 in the model_registry table.
             InvalidStatusError: If the adapter's status in the registry is not
                 one of "canary", "active", or "retired".
-            DatabaseError: If a database operation fails (e.g., connection error,
-                query execution error, schema mismatch).
+            DatabaseError: If a database operation fails, or if adapter integrity
+                verification fails (SHA256 mismatch — possible tampering).
 
         Note:
             This method is not thread-safe. Concurrent calls from multiple threads
@@ -203,6 +215,24 @@ class ModelRegistryClient:
                     raise InvalidStatusError(f"Invalid adapter status: {row['status']} for adapter: {adapter_id}")
 
                 result = {"adapter_id": row['adapter_id'], "sha256": row['adapter_sha256'], "status": row['status']}
+
+                # Defensive integrity wiring.
+                sha256 = result.get("sha256")
+                if sha256:
+                    if adapter_path is not None:
+                        ok = self.verify_integrity(result, adapter_path)
+                        if ok is False:
+                            raise DatabaseError(
+                                f"Adapter integrity verification failed for {adapter_id}: "
+                                f"stored SHA256 does not match file (possible tampering)"
+                            )
+                        # ok is True -> proceed; ok is None (file missing) -> proceed defensively
+                else:
+                    logger.warning(
+                        "Adapter %s has no SHA256 hash; integrity could not be verified",
+                        adapter_id,
+                    )
+
                 self._adapter_cache[task_type] = result
                 self._adapter_id_cache[adapter_id] = result
                 return result
@@ -221,8 +251,9 @@ class ModelRegistryClient:
             file_path: Path to the adapter binary file to verify.
 
         Returns:
-            True if the file's SHA256 matches the expected hash.
-            False if the file exists but the hash does not match.
+            True if the file's SHA256 matches the expected hash in adapter_data['sha256'].
+            False if the file exists but the hash does not match, OR if adapter_data['sha256']
+            is None or an empty string (treated as a mismatch).
             None if the file is not found at `file_path` (FileNotFoundError).
 
         Raises:
