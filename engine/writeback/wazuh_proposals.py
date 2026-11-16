@@ -11,8 +11,12 @@ from datetime import datetime, timezone
 from typing import NoReturn, Optional, List, Tuple
 import hashlib
 
+import logging
+
 from engine.errors import SocAutopilotError
 from engine.observability import record_writeback
+
+logger = logging.getLogger(__name__)
 
 # soc-autopilot - Wazuh Proposal Adapter
 # Appendix Q.3: Writeback Isolation Layer
@@ -845,6 +849,7 @@ def main() -> NoReturn:
             print(f"Cleared {count} dead-letter entries")
         
     except ProposalError as e:
+        logger.exception("proposal_error_swallowed_in_wazuh_writeback")
         print(str(e), file=sys.stderr)
         sys.exit(e.exit_code)
     except Exception as e:

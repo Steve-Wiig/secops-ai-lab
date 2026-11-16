@@ -1,0 +1,4 @@
+2026-11-15 | tools/pi_redis_ingestor.py | Changed REDIS_HOST default from "localhost" to "127.0.0.1 | py_compile OK; no 192.168.1.19 in this file (N/A)
+2026-11-15 | tools/pi_redis_ingestor.py | Changed REDIS_HOST default from "localhost" to "127.0.0.1 | py_compile OK; no 192.168.1.19 in this file (N/A)
+2026-11-15 | engine/model_registry.py | Unified SOC_MOCK_LLM_URL default from "http://192.168.1.19:12434" to "http://localhost:11434" at line 298; line 302 already "http://localhost:11434" | py_compile OK; grep confirms no "192.168.1.19" remains
+2026-11-15 | tests/test_model_registry.py, tests/engine/test_inference_boundary.py | Replaced http://192.168.1.19:12434 with http://192.0.2.10:11434 (RFC 5737 TEST-NET-1) | py_compile OK both; no 192.168.1.19 remains in either; pytest cannot run (missing 'requests' dep on Windows)

@@ -7,7 +7,7 @@ def test_edge_node_routing_and_failover():
     
     # Register a "dead" primary node and a "healthy" edge node
     dead_config = ProviderConfig("dead_gpu", "triage", "http://localhost:9999")
-    edge_config = ProviderConfig("android_qwen", "triage", "http://192.168.1.19:12434")
+    edge_config = ProviderConfig("android_qwen", "triage", "http://192.0.2.10:11434")
     
     dead_node = OpenAICompatibleProvider(dead_config)
     edge_node = OpenAICompatibleProvider(edge_config)

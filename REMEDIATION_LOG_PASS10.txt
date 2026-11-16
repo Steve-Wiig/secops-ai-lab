@@ -1,0 +1,2 @@
+2026-11-15 | .env.example | REMEDIATED | keys added: 41 | keys skipped: 1 (SOC_OPENROUTER_CACHE_HMAC_KEY already present) | verification: git status --short shows only .env.example and .env.example.bak changed; no .py source files modified; append-only, no existing entries altered.
+2026-11-15 | removed PATH= line | added HMAC_SECRET= under Security/Integrity | moved SOC_DB_PATH= to Paths & Runtime | verification: no PATH= line remains; HMAC_SECRET= present at Security/Integrity; SOC_DB_PATH= under Paths & Runtime with unchanged value/comment

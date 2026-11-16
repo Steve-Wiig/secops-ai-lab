@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 LEDGER_PATH = Path.home() / "Documents/soc-autopilot/overnight/improvement_ledger.jsonl"
 QUEUE_NAME = "pi_critic_results"
 BLOCK_TIMEOUT_SEC = 5
-REDIS_HOST = os.environ.get("REDIS_HOST", "localhost")
+REDIS_HOST = os.environ.get("REDIS_HOST", "127.0.0.1")
 REDIS_PORT = int(os.environ.get("REDIS_PORT", "6379"))
 REDIS_DB = int(os.environ.get("REDIS_DB", "0"))
 
