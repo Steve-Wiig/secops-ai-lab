@@ -337,14 +337,17 @@ class TTLCache:
     mutable state. Provides clear() method for test isolation.
     """
 
-    def __init__(self, ttl_seconds: int = 60) -> None:
+    def __init__(self, ttl_seconds: int = 60, maxsize: int = 1000) -> None:
         """Initialize the TTL cache.
 
         Args:
             ttl_seconds: Number of seconds an entry remains valid after being set.
+            maxsize: Maximum number of entries before oldest are evicted.
         """
         self._ttl_seconds = ttl_seconds
+        self._maxsize = maxsize
         self._cache: Dict[Tuple, Tuple[Any, float]] = {}
+        self._access_order: List[Tuple] = []
 
     def get(self, key: Tuple) -> Optional[Any]:
         """Retrieve a cached value if present and not expired.
@@ -359,7 +362,16 @@ class TTLCache:
         if key in self._cache:
             value, cached_at = self._cache[key]
             if now - cached_at < self._ttl_seconds:
+                # Update access order for LRU eviction
+                if key in self._access_order:
+                    self._access_order.remove(key)
+                self._access_order.append(key)
                 return value
+            else:
+                # Expired — clean up
+                del self._cache[key]
+                if key in self._access_order:
+                    self._access_order.remove(key)
         return None
 
     def set(self, key: Tuple, value: Any) -> None:
@@ -369,11 +381,20 @@ class TTLCache:
             key: The cache key under which to store the value.
             value: The value to cache.
         """
-        self._cache[key] = (value, time.time())
+        now = time.time()
+        # Evict oldest entries if at capacity
+        if key not in self._cache and len(self._cache) >= self._maxsize:
+            oldest = self._access_order.pop(0)
+            del self._cache[oldest]
+        self._cache[key] = (value, now)
+        if key in self._access_order:
+            self._access_order.remove(key)
+        self._access_order.append(key)
 
     def clear(self) -> None:
         """Clear all cached entries. Useful for test isolation."""
         self._cache.clear()
+        self._access_order.clear()
 
     @property
     def ttl_seconds(self) -> int:
@@ -386,7 +407,7 @@ class TTLCache:
 
 # Module-level cache instance for backward compatibility with tests that patch globals.
 # Tests can monkeypatch this instance or its methods.
-_fetch_cache = TTLCache(ttl_seconds=60)
+_fetch_cache = TTLCache(ttl_seconds=60, maxsize=1000)
 
 
 def clear_cache() -> None:
@@ -394,12 +415,19 @@ def clear_cache() -> None:
     _fetch_cache.clear()
 
 
+# Allowlist for SQL table/column names used in _fetch_provider_values.
+# These are the ONLY tables and columns that may be queried; any other
+# value raises ValueError, preventing SQL injection via table/column names.
+_ALLOWED_TABLES = frozenset({"quota_ledger", "enrichment_costs"})
+_ALLOWED_COLUMNS = frozenset({"remaining", "cost"})
+
+
 def _fetch_provider_values(
     sq_conn: sqlite3.Connection,
     providers: List[str],
     table: str,
     column: str,
-    cursor: sqlite3.Cursor
+    cursor: Optional[sqlite3.Cursor] = None,
 ) -> Dict[str, int]:
     """Fetch provider-value pairs from a table for the given providers.
 
@@ -408,11 +436,14 @@ def _fetch_provider_values(
         providers: List of provider names.
         table: The table to query.
         column: The column to retrieve.
-        cursor: Reusable cursor to execute the query. Caller must manage cursor lifecycle.
-
-    Returns:
-        A dictionary mapping provider to the column value.
+        cursor: Reusable cursor to execute the query. If None, a cursor is
+            created from sq_conn and managed internally.
     """
+    if table not in _ALLOWED_TABLES:
+        raise ValueError(f"Disallowed table in _fetch_provider_values: {table!r}")
+    if column not in _ALLOWED_COLUMNS:
+        raise ValueError(f"Disallowed column in _fetch_provider_values: {column!r}")
+
     if not providers:
         return {}
     cache_key = (table, column, frozenset(providers))
@@ -420,13 +451,21 @@ def _fetch_provider_values(
     if cached is not None:
         return cached
     placeholders = ','.join(['?'] * len(providers))
-    cursor.execute(
-        f"SELECT provider, {column} FROM {table} WHERE provider IN ({placeholders})",
-        providers
-    )
-    result = {row[0]: row[1] for row in cursor.fetchall()}
-    _fetch_cache.set(cache_key, result)
-    return result
+    own_cursor = False
+    if cursor is None:
+        cursor = sq_conn.cursor()
+        own_cursor = True
+    try:
+        cursor.execute(
+            f"SELECT provider, {column} FROM {table} WHERE provider IN ({placeholders})",
+            providers
+        )
+        result = {row[0]: row[1] for row in cursor.fetchall()}
+        _fetch_cache.set(cache_key, result)
+        return result
+    finally:
+        if own_cursor:
+            cursor.close()
 
 
 def update_quota(

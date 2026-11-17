@@ -11,10 +11,13 @@ Local Ollama models bypass the cloud budget.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import socket
 from typing import Any
 import litellm
+
+logger = logging.getLogger(__name__)
 
 
 _SOCKET_ENV = "AIDER_BUDGET_SOCKET"
@@ -41,7 +44,8 @@ def _is_blocked_metadata_url(url: object) -> bool:
 
         parsed = urlparse(url)
     except Exception:
-        return False
+            logger.exception("aider_budget_shim_url_parse_failed")
+            return False
 
     host = (parsed.hostname or "").lower()
     path = parsed.path or ""

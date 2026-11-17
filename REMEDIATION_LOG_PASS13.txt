@@ -1,0 +1,13 @@
+REMEDIATION LOG - PASS 13
+=========================
+Timestamp: 2026-11-15
+
+Change 1 | engine/writeback/authorization.py | Deleted duplicate function issue_writeback_authorization (pass-through alias to create_authorization, which is wired at engine/soc_pipeline.py:93)
+Verification: Caller search across entire repo (including tests/, scripts/, docs/, *.service, *.sh, *.yaml, *.toml) returned zero callers outside task metadata files. py_compile: OK.
+
+Change 2 | engine/observability.py | Added check_gemini parameter to run_all_health_checks() with lazy import of health_gemini from engine.consensus_gate, wrapped in try/except so Gemini failures cannot break other checks
+Verification: py_compile: OK. python -c "import engine.observability" succeeded (no circular import). run_all_health_checks() now includes Gemini health check when check_gemini=True (default).
+
+Files changed: engine/writeback/authorization.py, engine/observability.py
+Backups: engine/writeback/authorization.py.bak, engine/observability.py.bak
+No new dependencies added. enforce_trust_boundary, verify_quorum, verify_integrity NOT touched.

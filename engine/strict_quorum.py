@@ -6,9 +6,10 @@ It is the final gate before a candidate can be merged.
 from typing import List, Optional
 from engine.development_candidate import DevelopmentCandidate
 from contracts.worker_identity import WorkerVote, VoteValidator
+from engine.errors import SocAutopilotError
 
 
-class QuorumViolation(Exception):
+class QuorumViolation(SocAutopilotError):
     pass
 
 

@@ -137,7 +137,7 @@ class SOCPipeline:
                 )
                 results.append((incident, fail_closed_decision, "TELEMETRY_FAIL_CLOSED"))
             except Exception as e:
-                logger.error(f"Pipeline error for incident {incident_id}: {e}")
+                logger.error(f"Pipeline error for incident {incident_id}: {e}", exc_info=True)
                 fail_closed_decision = PolicyDecision(
                     incident_id=incident_id,
                     authorized_action="REVIEW_REQUIRED",

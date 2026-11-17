@@ -5,8 +5,11 @@ tools/shadow_canary.py
 The Blast Door. Validates code quality and runtime safety on a shadow branch.
 """
 import ast
+import logging
 import subprocess
 import sys
+
+logger = logging.getLogger(__name__)
 from pathlib import Path
 
 def check_complexity(file_path: str, max_complexity: int = 15) -> bool:
@@ -38,6 +41,7 @@ def check_static_and_import_safety(file_path: str) -> bool:
         )
         return res.returncode == 0
     except Exception:
+        logger.exception("shadow_canary_static_safety_check_failed")
         return {'passed': False, 'failures': [{'error': 'Canary failed'}]}
 
 def run_canary(modified_files: list) -> bool:

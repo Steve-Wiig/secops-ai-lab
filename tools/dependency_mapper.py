@@ -4,9 +4,12 @@ Lightweight AST Dependency Mapper.
 Scans the codebase to find exactly which files import from a target module.
 """
 import ast
+import logging
 import os
 import sys
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 def get_module_name(filepath: Path) -> str:
     """Convert a file path to a Python module path (e.g., engine/cer_critic.py -> engine.cer_critic)"""
@@ -38,6 +41,7 @@ def find_dependents(target_file: str) -> list[str]:
                 with open(filepath, "r", encoding="utf-8") as f:
                     tree = ast.parse(f.read(), filename=filepath)
             except Exception:
+                logger.exception("dependency_mapper_ast_parse_failed")
                 continue
                 
             for node in ast.walk(tree):

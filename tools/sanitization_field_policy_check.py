@@ -61,6 +61,8 @@ import argparse
 import os
 from typing import Any, List, Optional, Set, Tuple
 
+from engine.errors import SocAutopilotError
+
 try:
     import jsonschema
     from jsonschema import Draft7Validator
@@ -90,7 +92,7 @@ DEFAULT_FORBIDDEN_FIELDS = {
 MAX_SCHEMA_SIZE = 100 * 1024 * 1024  # 100 MiB
 
 
-class CIMissingError(Exception):
+class CIMissingError(SocAutopilotError):
     """Raised when required CI environment context is missing."""
     pass
 

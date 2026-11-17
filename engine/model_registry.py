@@ -6,6 +6,7 @@ selects among registered providers based on role/scope with a fail-closed
 policy for production SOC inference.
 """
 
+import logging
 import os
 import time
 from enum import Enum
@@ -13,7 +14,10 @@ from typing import Dict, Tuple, Optional, Any, FrozenSet
 from dataclasses import dataclass
 from abc import ABC, abstractmethod
 import requests
+from engine.errors import SocAutopilotError
 from engine.telemetry import log_attempt
+
+logger = logging.getLogger(__name__)
 
 
 class ProviderScope(str, Enum):
@@ -22,7 +26,7 @@ class ProviderScope(str, Enum):
     DEVELOPMENT = "development"
 
 
-class LocalInferenceUnavailableError(Exception):
+class LocalInferenceUnavailableError(SocAutopilotError):
     """Raised when local/edge inference is unavailable for a production SOC role.
 
     This is a fail_closed condition: callers must not fall back to cloud.
@@ -81,7 +85,7 @@ class InferenceTelemetry:
                 "attempt_num": attempt,
             })
         except Exception as exc:
-            print(f"Telemetry write failed: {exc}")
+            logger.exception("Telemetry write failed")
 
 
 @dataclass
@@ -141,6 +145,7 @@ class OpenAICompatibleProvider(ModelProvider):
             resp = requests.get(f"{base}/v1/models", timeout=self.HEALTH_CHECK_TIMEOUT_SECONDS)
             self._healthy = (resp.status_code == 200)
         except Exception:
+            logger.exception("model_registry_health_check_failed")
             self._healthy = False
         self._last_health_check = time.time()
         return self._healthy
@@ -290,7 +295,7 @@ def get_default_router() -> ModelRouter:
     router = ModelRouter()
     router.register(OpenAICompatibleProvider(ProviderConfig(
         name="android_qwen", scope=ProviderScope.LOCAL_SOC, roles=("triage", "code_review"),
-        base_url=os.environ.get("SOC_MOCK_LLM_URL", "http://192.168.1.19:12434"), priority=10, timeout=30, model="qwen2.5-coder-1.5b-instruct-q6_k.gguf"
+        base_url=os.environ.get("SOC_MOCK_LLM_URL", "http://localhost:11434"), priority=10, timeout=30, model="qwen2.5-coder-1.5b-instruct-q6_k.gguf"
     )))
     router.register(OpenAICompatibleProvider(ProviderConfig(
         name="local_ollama", scope=ProviderScope.LOCAL_SOC, roles=("triage", "code_review", "primary"),

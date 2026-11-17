@@ -1,7 +1,10 @@
 import os, json, time, uuid, sys, threading
+import logging
 from pathlib import Path
 from datetime import datetime, timezone
 from engine.path_utils import get_repo_root
+
+logger = logging.getLogger(__name__)
 
 ROOT = get_repo_root()
 DEFAULT_BUFFER_ROOT = ROOT / "overnight/.telemetry_buffer"
@@ -27,16 +30,18 @@ class TelemetryWriter:
                 os.chmod(str(d), 0o700)
         except Exception as e:
             self._warn("dir_creation", f"Failed to create telemetry dirs: {e}")
+            import logging
+            logging.error(f"Telemetry dir creation failed: {e}", exc_info=True)
 
     def _warn(self, err_type, msg, event=None):
         now = time.time()
         if now - self._warnings.get(err_type, 0) > 300:
             self._warnings[err_type] = now
-            try: print(f"[TELEMETRY WARNING] {msg}", file=sys.stderr)
+            try: logger.warning(msg)
             except Exception as e:
                 # HARDENED: Fail closed with telemetry
                 import logging
-                logging.error(f'CONTROL-PLANE FAILURE in telemetry.py: {e}')
+                logging.error(f'CONTROL-PLANE FAILURE in telemetry.py: {e}', exc_info=True)
                 raise
 
     def _get_total_size(self):
@@ -79,6 +84,8 @@ class TelemetryWriter:
                     break
         except Exception as e:
             self._warn("cap_enforcement", f"Failed to enforce cap: {e}", event)
+            import logging
+            logging.error(f"Telemetry cap enforcement failed: {e}", exc_info=True)
 
     def _rotate(self):
         if not self.current_file.exists(): return

@@ -5,14 +5,21 @@ Compares what the dashboard prints to what the raw files contain.
 No writes, no subprocess, stdout only.
 """
 import json
+import logging
 from collections import Counter
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 OV = ROOT / "overnight"
 
 def read_jsonl(p):
     if not p.is_file(): return []
+    try: return json.loads(p.read_text(errors="replace"))
+    except Exception:
+        logger.exception("audit_dashboard_readonly_jsonl_read_failed")
+        return []
     out = []
     for line in p.read_text(errors="replace").splitlines():
         if line.strip():
@@ -23,7 +30,9 @@ def read_jsonl(p):
 def read_json(p):
     if not p.is_file(): return None
     try: return json.loads(p.read_text(errors="replace"))
-    except Exception: return None
+    except Exception:
+        logger.exception("audit_dashboard_readonly_json_read_failed")
+        return None
 
 print("=" * 60)
 print("DASHBOARD FACT-CHECK")

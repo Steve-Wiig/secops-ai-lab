@@ -5,9 +5,12 @@ LLM Analysis Tool - Send large text corpora to high-context LLMs via OpenRouter.
 import os
 import sys
 import argparse
+import logging
 import subprocess
 from datetime import datetime
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 # Load .env from project root
 try:
@@ -146,6 +149,7 @@ The following files IMPORT from this module. If you change function signatures, 
         if not result:
             result = "[LLM returned empty response]"
     except Exception:
+        logger.exception("llm_analyze_response_parse_failed")
         result = "[LLM returned empty response]"
 
     print("\n" + "=" * 70)

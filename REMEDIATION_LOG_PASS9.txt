@@ -1,0 +1,20 @@
+[2026-11-15T19:11:39] engine/development_worker_gate.py | STATUS=FIXED | py_compile=PASS | added line: logger.exception("quorum_violation_swallowed_in_worker_gate")
+
+    except QuorumViolation as error:
+        logger.exception("quorum_violation_swallowed_in_worker_gate")
+        return QuorumDecision(
+            approved=False,
+            approval_count=0,
+            vote_count=len(votes),
+            required_approvals=REQUIRED_APPROVALS,
+            required_votes=REQUIRED_VOTES,
+            hard_vetoes=vetoes,
+            reason=str(error),
+        )
+
+[2026-11-15T19:11:39] engine/writeback/wazuh_proposals.py | STATUS=FIXED | py_compile=PASS | added line: logger.exception("proposal_error_swallowed_in_wazuh_writeback")
+
+    except ProposalError as e:
+        logger.exception("proposal_error_swallowed_in_wazuh_writeback")
+        print(str(e), file=sys.stderr)
+        sys.exit(e.exit_code)

@@ -23,7 +23,7 @@ def mock_router():
     local_secondary = MagicMock(spec=OpenAICompatibleProvider)
     local_secondary.config = ProviderConfig(
         name="local_secondary", scope=ProviderScope.LOCAL_SOC,
-        roles=("triage",), base_url="http://192.168.1.19:12434", priority=20,
+        roles=("triage",), base_url="http://192.0.2.10:11434", priority=20,
     )
     local_secondary.is_healthy.return_value = True
     local_secondary.generate.return_value = '{"classification": "BENIGN"}'

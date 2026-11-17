@@ -11,6 +11,13 @@ LOCAL_APPROVED = ROOT / "overnight/oracle_queue/approved"
 LOCAL_REJECTED = ROOT / "overnight/oracle_queue/rejected"
 BACKLOG = ROOT / "overnight/fix_backlog.json"
 
+
+def atomic_write_text(path: Path, text: str) -> None:
+    """Write text to path atomically via temp file + replace."""
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    tmp_path.write_text(text, encoding="utf-8")
+    tmp_path.replace(path)
+
 def main():
     LOCAL_PENDING.mkdir(parents=True, exist_ok=True)
     LOCAL_APPROVED.mkdir(exist_ok=True)
@@ -54,7 +61,7 @@ def main():
         
         approved, v1, v2 = get_consensus(proposal_text, api_keys)
         data["votes"] = {"judge1": v1, "judge2": v2}
-        p_file.write_text(json.dumps(data, indent=2))
+        atomic_write_text(p_file, json.dumps(data, indent=2))
         
         if LOCAL_PENDING in p_file.parents:
             dest_approved = LOCAL_APPROVED / p_file.name
@@ -69,7 +76,7 @@ def main():
             shutil.move(str(p_file), str(dest_approved))
             backlog = json.loads(BACKLOG.read_text()) if BACKLOG.exists() else []
             backlog.append({"file": data.get("target_file", ""), "issue": {"description": proposal_text, "category": "performance"}})
-            BACKLOG.write_text(json.dumps(backlog, indent=2))
+            atomic_write_text(BACKLOG, json.dumps(backlog, indent=2))
             print(f"   ✅ Promoted to backlog!")
         else:
             shutil.move(str(p_file), str(dest_rejected))

@@ -3,10 +3,32 @@ P0 Isolation: Git Worktree Primitives.
 Provides a context manager to run operations in an isolated worktree,
 ensuring the operator's canonical working tree is never mutated.
 """
+import logging
+import os
 import subprocess
 from pathlib import Path
 from contextlib import contextmanager
 from typing import Iterator
+
+logger = logging.getLogger(__name__)
+
+# Characters/patterns that are dangerous in a branch name used as a path component.
+_BRANCH_NAME_FORBIDDEN = frozenset({"..", "/", "\\", "\x00"})
+
+
+def _validate_branch_name(branch_name: str) -> None:
+    """Reject branch names that could escape the worktree directory via path traversal."""
+    if not branch_name:
+        raise ValueError("branch_name must not be empty")
+    # Reject absolute paths
+    if os.path.isabs(branch_name):
+        raise ValueError(f"branch_name must not be absolute: {branch_name!r}")
+    # Reject any path segment that could traverse directories
+    for segment in branch_name.replace("\\", "/").split("/"):
+        if segment in _BRANCH_NAME_FORBIDDEN or ".." in segment:
+            raise ValueError(
+                f"branch_name contains forbidden path segment: {segment!r} in {branch_name!r}"
+            )
 
 
 @contextmanager
@@ -33,6 +55,7 @@ def run_in_worktree(repo_root: Path, branch_name: str, base_ref: str = "HEAD") -
         do not mask exceptions raised by the caller's code inside the
         `with` block.
     """
+    _validate_branch_name(branch_name)
     worktree_dir = repo_root / ".worktrees" / branch_name
     worktree_dir.parent.mkdir(parents=True, exist_ok=True)
 
@@ -47,7 +70,24 @@ def run_in_worktree(repo_root: Path, branch_name: str, base_ref: str = "HEAD") -
         yield worktree_dir
     finally:
         # Best-effort cleanup: remove the worktree and delete its branch.
-        # Errors here are deliberately not raised (no check=True) to avoid
+        # Errors here are logged but not raised (no check=True) to avoid
         # masking exceptions from the `with` block or failing on partial state.
-        subprocess.run(["git", "worktree", "remove", str(worktree_dir), "--force"], cwd=repo_root, capture_output=True)
-        subprocess.run(["git", "branch", "-D", branch_name], cwd=repo_root, capture_output=True)
+        remove_result = subprocess.run(
+            ["git", "worktree", "remove", str(worktree_dir), "--force"],
+            cwd=repo_root, capture_output=True
+        )
+        if remove_result.returncode != 0:
+            logger.warning(
+                "git worktree remove failed (rc=%d): %s",
+                remove_result.returncode,
+                remove_result.stderr.decode(errors="replace").strip()[:200],
+            )
+        branch_result = subprocess.run(
+            ["git", "branch", "-D", branch_name], cwd=repo_root, capture_output=True
+        )
+        if branch_result.returncode != 0:
+            logger.warning(
+                "git branch -D failed (rc=%d): %s",
+                branch_result.returncode,
+                branch_result.stderr.decode(errors="replace").strip()[:200],
+            )

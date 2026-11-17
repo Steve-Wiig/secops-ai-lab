@@ -3,8 +3,11 @@ Deterministic provenance tracking for autonomous advisories.
 Ensures CURRENT SOURCE > HISTORICAL LLM FINDING.
 """
 import hashlib
+import logging
 from pathlib import Path
 from typing import Any, Dict, Optional, TypedDict
+
+logger = logging.getLogger(__name__)
 
 # Reason codes returned by validate_advisory_provenance().
 # Kept as string constants (rather than an Enum) so the values remain
@@ -41,7 +44,8 @@ def compute_source_hash(file_path: Path) -> Optional[str]:
             return None
         return hashlib.sha256(file_path.read_bytes()).hexdigest()
     except Exception:
-        return None
+                logger.exception("advisory_provenance_hash_failed")
+                return None
 
 
 def validate_advisory_provenance(

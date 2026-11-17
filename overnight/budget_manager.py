@@ -111,13 +111,15 @@ class APIBudgetManager:
             return {provider: deque() for provider in self.limits}
 
     def _save_usage(self):
-        """Persist usage history to disk."""
+        """Persist usage history to disk atomically via temp file + rename."""
         with self._lock:
             self.usage_file.parent.mkdir(parents=True, exist_ok=True)
             data = {}
             for provider, timestamps in self._usage.items():
-                data[provider] = list(timestamps)  # list of monotonic floats
-            self.usage_file.write_text(json.dumps(data, indent=2))
+                data[provider] = list(timestamps)  # monotonic floats, matches _load_usage
+            tmp_path = self.usage_file.with_suffix(".tmp")
+            tmp_path.write_text(json.dumps(data, indent=2))
+            tmp_path.replace(self.usage_file)
 
     # ============================================================
     # USAGE TRACKING

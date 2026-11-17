@@ -6,8 +6,11 @@ thread, subject to a timeout.
 """
 
 import concurrent.futures
+import logging
 import time
 from typing import Any, Dict, Union
+
+logger = logging.getLogger(__name__)
 
 # Simulated latency (in seconds) for the mocked LLM call.
 # Set higher than SIMULATED_LLM_CALL_TIMEOUT_SECONDS to test timeout behavior.
@@ -109,6 +112,10 @@ class AlertEnrichmentService:
                 # Timeout reached; return the original, unenriched alert.
                 return alert
             except Exception:
+                logger.exception(
+                    "alert_enrichment_unexpected_error",
+                    extra={"exception_type": type(Exception).__name__},
+                )
                 # Any failure during the simulated LLM call; return the
                 # original, unenriched alert.
                 return alert

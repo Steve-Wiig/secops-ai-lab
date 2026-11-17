@@ -8,10 +8,15 @@ import struct
 import io
 import threading
 import os
+import logging
 from datetime import datetime, timezone, timedelta
 from typing import TypedDict, Optional, Callable
 from xml.sax.saxutils import escape
 from dataclasses import dataclass
+
+logger = logging.getLogger(__name__)
+
+from engine.errors import SocAutopilotError
 
 
 _PG_POOL_MINCONN = int(os.getenv('PG_POOL_MINCONN', '1'))
@@ -73,6 +78,7 @@ def _put_pg_conn(conn: psycopg2.extensions.connection, pool: Optional[psycopg2.p
         try:
             pool.putconn(conn)
         except Exception:
+            logger.exception("context_stitcher_putconn_failed")
             try:
                 conn.close()
             except Exception as e:
@@ -82,12 +88,12 @@ def _put_pg_conn(conn: psycopg2.extensions.connection, pool: Optional[psycopg2.p
                 raise
 
 
-class DatabaseError(Exception):
+class DatabaseError(SocAutopilotError):
     """Custom exception for database-related failures in stitch_memory_context."""
     pass
 
 
-class StitcherError(Exception):
+class StitcherError(SocAutopilotError):
     """Custom exception for stitching logic failures in stitch_memory_context."""
     pass
 

@@ -1,0 +1,118 @@
+REMEDIATION_LOG_PASS4.txt
+========================
+Pass 4 - Autonomous Code Remediation
+Date: 2026-11-14
+Scope: Observability hook emission verification + cross-platform CI + type hint completion
+
+------------------------------------------------------------
+TIER F - OBSERVABILITY EMISSION TESTS (F1-F4)
+------------------------------------------------------------
+
+F1: record_llm_call() emission verification
+  File: tests/test_observability_emission.py (TestRecordLlmCall)
+  Tests: 5
+  - Records latency on llm_call_latency_sec histogram
+  - Increments llm_calls_total counter per call
+  - Increments llm_errors_total counter only on failure
+  - No error counter increment on success
+  - Emits correct provider/model/success tags in log extra
+
+F2: record_sandbox_spawn() emission verification
+  File: tests/test_observability_emission.py (TestRecordSandboxSpawn)
+  Tests: 5
+  - Records spawn duration on sandbox_spawn_time_sec histogram
+  - Increments sandbox_spawns_total counter per call
+  - Increments sandbox_spawn_failures_total only on failure
+  - No failure counter increment on success
+  - Emits correct metric/value/success in log extra
+
+F3: record_writeback() emission verification
+  File: tests/test_observability_emission.py (TestRecordWriteback)
+  Tests: 4
+  - Increments writeback_success_total on success
+  - Increments writeback_failure_total on failure
+  - Mixed success/failure per adapter reflected correctly
+  - Emits adapter and success flag in log extra
+
+F4: record_quota_consumption() emission verification
+  File: tests/test_observability_emission.py (TestRecordQuotaConsumption)
+  Tests: 4
+  - Increments quota_consumption_counter by token amount
+  - Records remaining tokens on quota_remaining_tokens histogram
+  - Emits correct metric/value/provider/remaining in log extra
+  - Zero-token consumption does not change counter
+
+All 18 tests pass (verified with pytest).
+
+------------------------------------------------------------
+TIER G - TYPE HINT COMPLETION (G1-G3)
+------------------------------------------------------------
+
+G1: engine/aider_development_worker.py
+  Status: ALREADY COMPLETE - run_aider_worker() already has full type hints.
+  No changes needed.
+
+G2: engine/enrichment_scheduler.py
+  Status: ALREADY COMPLETE - all public functions (sanitize, get_db_connections,
+  initialize_connections, clear_cache, Sanitizer methods) already have type hints.
+  No changes needed.
+
+G3: overnight/llm_client.py
+  File modified: overnight/llm_client.py
+  Added type hints to public functions:
+  - discover_free_models(api_key: str) -> Optional[list[str]]
+  - get_fallback_list(api_key: str) -> list[str]
+  - discover_groq_models(api_key: str) -> Optional[list[str]]
+  - get_groq_models(api_key: str) -> list[str]
+  - load_api_keys() -> dict[str, str]
+  - gemini_pre_analysis(file_path: str, content: str, api_keys: dict[str, str]) -> str
+  - generate(*args, **kwargs) -> str
+  - critique(code: str, task_description: str, api_keys: dict[str, str]) -> tuple[bool, str]
+  - generate_with_critique(prompt: str, task_description: str, api_keys: dict[str, str],
+      model_type: str = "code", max_iterations: int = 2, max_tokens: int = 8192) -> str
+  Added import: from typing import Optional
+
+------------------------------------------------------------
+TIER H - CROSS-PLATFORM CI PREP (H1-H3)
+------------------------------------------------------------
+
+H1: pytest markers (@pytest.mark.linux_only) on AF_UNIX socket tests
+  Files modified:
+  - tests/test_observability_health.py: Added module-level pytestmark = pytest.mark.linux_only
+  - tests/test_aider_sandbox.py: Added @pytest.mark.linux_only to 4 socket-creating tests
+  - tests/pipeline/test_development_budget_broker.py: Added module-level pytestmark = pytest.mark.linux_only
+  - tests/pipeline/test_aider_budget_shim.py: Added @pytest.mark.linux_only to 2 socket-creating tests
+
+H2: conftest.py fixture for conditional test skipping based on platform
+  File modified: tests/conftest.py
+  - Registered 'linux_only' marker via pytest_configure()
+  - Added skip_if_not_linux fixture that skips on non-Linux platforms
+
+H3: Document Linux runner requirements in README.md
+  File modified: README.md
+  - Added "CI / Cross-Platform Requirements" section
+  - Documented linux_only marker usage
+  - Documented Linux runner requirements (Python 3.10+, pytest, AF_UNIX sockets, Git)
+  - Provided example pytest commands for including/excluding linux_only tests
+
+------------------------------------------------------------
+VERIFICATION
+------------------------------------------------------------
+
+All modified files pass py_compile:
+- tests/test_observability_emission.py: OK
+- tests/conftest.py: OK
+- tests/test_observability_health.py: OK
+- tests/test_aider_sandbox.py: OK
+- tests/pipeline/test_development_budget_broker.py: OK
+- tests/pipeline/test_aider_budget_shim.py: OK
+- overnight/llm_client.py: OK
+- engine/aider_development_worker.py: OK
+- engine/enrichment_scheduler.py: OK
+
+Test results:
+- tests/test_observability_emission.py: 18 passed
+- tests/test_observability_health.py: 8 passed, 1 skipped (AF_UNIX on Windows)
+
+No new dependencies added (only pytest/typing_extensions which are already available).
+No .bak files created.

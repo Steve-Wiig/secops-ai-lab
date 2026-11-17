@@ -11,6 +11,8 @@ from enum import Enum
 from typing import Final, List, Optional, Tuple
 from pydantic import BaseModel, Field, field_validator, ConfigDict
 
+from engine.errors import SocAutopilotError
+
 
 class Classification(str, Enum):
     """Possible classifications an SLM can assign to a security event."""
@@ -129,7 +131,10 @@ class RecommendationEnvelope(BaseModel):
     recommendation: SLMRawRecommendation
 
 
-class ContractViolationError(Exception):
+from engine.errors import SocAutopilotError
+
+
+class ContractViolationError(SocAutopilotError):
     """Raised when an SLM's raw output fails to satisfy the recommendation contract."""
 
     def __init__(self, message: str, raw_output_hash: str, violation_details: str) -> None:
@@ -145,7 +150,7 @@ class ContractViolationError(Exception):
         self.violation_details = violation_details
 
 
-class LocalModelUnavailableError(Exception):
+class LocalModelUnavailableError(SocAutopilotError):
     """Raised when the local SLM cannot be reached or fails to respond."""
 
 

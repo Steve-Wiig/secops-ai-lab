@@ -128,18 +128,26 @@ def create_pending_cursor(conn: psycopg2.extensions.connection) -> psycopg2.exte
 
     Returns:
         A named, holdable cursor positioned at the first pending handoff.
+
+    Raises:
+        Exception: Any error from cursor creation/query execution is propagated
+            after ensuring the cursor is closed to prevent cursor leaks.
     """
     pending_cursor = conn.cursor(name="pending_cursor", withhold=True)
-    pending_cursor.execute(
-        """
-        SELECT h.id, h.ts, h.payload_sha256
-        FROM handoffs h
-        LEFT JOIN audit_chain a ON a.row_id = h.id
-        WHERE a.row_id IS NULL
-        ORDER BY h.ts ASC, h.id ASC
-        """
-    )
-    return pending_cursor
+    try:
+        pending_cursor.execute(
+            """
+            SELECT h.id, h.ts, h.payload_sha256
+            FROM handoffs h
+            LEFT JOIN audit_chain a ON a.row_id = h.id
+            WHERE a.row_id IS NULL
+            ORDER BY h.ts ASC, h.id ASC
+            """
+        )
+        return pending_cursor
+    except Exception:
+        pending_cursor.close()
+        raise
 
 
 def fetch_pending_batches(

@@ -9,6 +9,8 @@ will raise a :class:`TransitionError` when attempted.
 from enum import Enum
 from typing import Dict, FrozenSet
 
+from engine.errors import SocAutopilotError
+
 __all__ = ["PromotionState", "TransitionError", "TRANSITIONS", "validate_transition"]
 
 
@@ -24,7 +26,7 @@ class PromotionState(Enum):
     REVERTED = "REVERTED"
 
 
-class TransitionError(Exception):
+class TransitionError(SocAutopilotError):
     """Raised when an illegal state transition is attempted."""
 
     pass

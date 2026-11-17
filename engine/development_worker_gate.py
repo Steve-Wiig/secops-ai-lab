@@ -12,9 +12,13 @@ Rules:
 from dataclasses import dataclass
 from typing import Iterable, List, Optional, Sequence
 
+import logging
+
 from contracts.worker_identity import WorkerVote
 from engine.strict_quorum import enforce_quorum, QuorumViolation
 from engine.development_candidate import DevelopmentCandidate
+
+logger = logging.getLogger(__name__)
 
 REQUIRED_VOTES = 3
 REQUIRED_APPROVALS = 2
@@ -176,6 +180,7 @@ def evaluate_strict_quorum(
             reason="Strict quorum validated with Ed25519 identity verification.",
         )
     except QuorumViolation as error:
+        logger.exception("quorum_violation_swallowed_in_worker_gate")
         return QuorumDecision(
             approved=False,
             approval_count=0,

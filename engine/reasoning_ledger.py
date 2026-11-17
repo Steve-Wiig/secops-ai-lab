@@ -93,7 +93,7 @@ def record_interaction(
             f.write(json.dumps(event) + "\n")
     except Exception as e:
         # HARDENED: Fail closed with telemetry
-        logger.error("CONTROL-PLANE FAILURE in reasoning_ledger.py: %s", e)
+        logger.error("CONTROL-PLANE FAILURE in reasoning_ledger.py: %s", e, exc_info=True)
         raise
 
 

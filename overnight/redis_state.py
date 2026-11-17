@@ -11,15 +11,39 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-# Configurable via environment variable (e.g., redis://192.168.1.26:6379/0)
+# Configurable via environment variable (e.g., rediss://192.168.1.26:6379/0)
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", "")
 NAMESPACE = "soc_autopilot:swarm:"
+
+
+def _build_redis_url() -> str:
+    """Build Redis URL, injecting password from REDIS_PASSWORD if present.
+
+    Warns when connecting to a non-localhost Redis without TLS (rediss://)
+    or a password, since credentials and data would travel in cleartext.
+    """
+    url = REDIS_URL
+    if REDIS_PASSWORD and ":" not in url.split("//", 1)[-1].split("/", 1)[0]:
+        # Insert password into the URL authority section
+        if "//" in url:
+            scheme, rest = url.split("//", 1)
+            url = f"{scheme}//:{REDIS_PASSWORD}@{rest}"
+    if not url.startswith("rediss://") and not REDIS_PASSWORD:
+        host_part = url.split("//", 1)[-1].split("/", 1)[0].split("@")[-1]
+        host = host_part.split(":")[0]
+        if host not in ("localhost", "127.0.0.1", "0.0.0.0"):
+            logger.warning(
+                "Redis connection to %s uses redis:// (no TLS) with no password — data in cleartext",
+                host,
+            )
+    return url
 
 class SwarmState:
     def __init__(self):
         self.use_redis = False
         try:
-            self.r = redis.from_url(REDIS_URL, decode_responses=True, socket_connect_timeout=2)
+            self.r = redis.from_url(_build_redis_url(), decode_responses=True, socket_connect_timeout=2)
             self.r.ping()
             self.use_redis = True
             logger.info("✅ Redis connected. Fault-tolerance enabled.")
@@ -27,6 +51,7 @@ class SwarmState:
             logger.warning(f"⚠️ Redis unavailable ({e}). Falling back to local memory.")
             self._local_backlog = []
             self._local_seen = set()
+            self._local_lock = __import__("threading").RLock()
 
     # --- BACKLOG & DEDUPLICATION (Prevents infinite loops & duplicate fixes) ---
     def add_to_backlog(self, fix_item: dict) -> bool:
@@ -38,10 +63,11 @@ class SwarmState:
                 self.r.rpush(f"{NAMESPACE}backlog", json.dumps(fix_item))
                 return True
         else:
-            if item_hash not in self._local_seen:
-                self._local_seen.add(item_hash)
-                self._local_backlog.append(fix_item)
-                return True
+            with self._local_lock:
+                if item_hash not in self._local_seen:
+                    self._local_seen.add(item_hash)
+                    self._local_backlog.append(fix_item)
+                    return True
         return False
 
     def pop_from_backlog(self) -> dict:
@@ -50,12 +76,14 @@ class SwarmState:
             item = self.r.lpop(f"{NAMESPACE}backlog")
             return json.loads(item) if item else None
         else:
-            return self._local_backlog.pop(0) if self._local_backlog else None
+            with self._local_lock:
+                return self._local_backlog.pop(0) if self._local_backlog else None
 
     def get_backlog_size(self) -> int:
         if self.use_redis:
             return self.r.llen(f"{NAMESPACE}backlog")
-        return len(self._local_backlog)
+        with self._local_lock:
+            return len(self._local_backlog)
 
     # --- DISTRIBUTED LOCKS (Prevents Git & Quota collisions) ---
     def acquire_lock(self, name: str, timeout: int = 15) -> bool:
@@ -63,11 +91,19 @@ class SwarmState:
         if self.use_redis:
             lock = self.r.lock(f"{NAMESPACE}lock:{name}", timeout=timeout)
             return lock.acquire(blocking=True, blocking_timeout=2)
-        return True # Local fallback always succeeds (single process assumed)
+        # Local fallback: use a reentrant lock so concurrent threads in the
+        # same process cannot both hold the same logical lock.
+        return self._local_lock.acquire(blocking=True, blocking_timeout=2)
 
     def release_lock(self, name: str):
         if self.use_redis:
             self.r.delete(f"{NAMESPACE}lock:{name}")
+        else:
+            try:
+                self._local_lock.release()
+            except RuntimeError:
+                # Not held by this thread — best effort.
+                pass
 
     # --- CIRCUIT BREAKER (Protects API quota from broken models) ---
     def record_model_failure(self, model_name: str):
@@ -76,6 +112,8 @@ class SwarmState:
             pipe = self.r.pipeline()
             pipe.hincrby(key, "failures", 1)
             pipe.hset(key, "last_failure", time.time())
+            # TTL prevents breaker keys from accumulating forever in Redis.
+            pipe.expire(key, 86400)
             pipe.execute()
             
     def is_model_blocked(self, model_name: str, threshold: int = 3, cooldown: int = 900) -> bool:

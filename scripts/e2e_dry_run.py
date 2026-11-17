@@ -102,7 +102,19 @@ def main():
     setup_db()
     print("✅ Database initialized with 1 pending job (ID: 1).")
 
-    env = os.environ.copy()
+    # Minimal env allowlist: pass only system vars and app vars the worker needs.
+    # slm_triage_worker reads (transitively via engine.model_registry):
+    #   - SOC_ROUTING_MODE (routing mode selection)
+    #   - SOC_MOCK_LLM_URL (LLM endpoint, overridden below)
+    # Secrets (*_API_KEY, *_PASSWORD, *_TOKEN, HMAC_SECRET, REDIS_PASSWORD) are
+    # deliberately excluded to avoid leaking them into the child process.
+    _system_vars = ("PATH", "HOME", "SYSTEMROOT", "TEMP", "TMP", "PATHEXT", "LANG", "LC_ALL", "USER", "LOGNAME")
+    _app_vars = ("SOC_ROUTING_MODE", "SOC_MOCK_LLM_URL")
+    env = {}
+    for _key in _system_vars + _app_vars:
+        _value = os.environ.get(_key)
+        if _value is not None:
+            env[_key] = _value
     env["PYTHONPATH"] = os.path.abspath(".")
     env["SOC_MOCK_LLM_URL"] = f"http://localhost:{MOCK_PORT}"
 

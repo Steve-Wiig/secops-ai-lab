@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 import argparse
+import logging
 import subprocess
 import shlex, json, sys, os, signal
 from pathlib import Path
 from collections import Counter
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
@@ -243,26 +246,31 @@ def main():
         backlog_path = ROOT / "overnight/fix_backlog.json"
         backlog = json.loads(backlog_path.read_text()) if backlog_path.exists() else []
     except Exception:
+        logger.exception("dashboard_backlog_read_failed")
         backlog = []
     try:
         deferred_path = ROOT / "overnight/fix_backlog_deferred.json"
         deferred = json.loads(deferred_path.read_text()) if deferred_path.exists() else []
     except Exception:
+        logger.exception("dashboard_deferred_read_failed")
         deferred = []
     try:
         _nrm_path = ROOT / "overnight/needs_manual_review.json"
         _nrm = json.loads(_nrm_path.read_text()) if _nrm_path.exists() else []
     except Exception:
+        logger.exception("dashboard_manual_review_read_failed")
         _nrm = []
     try:
         _dlog_path = ROOT / "overnight/manual_review_decisions.jsonl"
         _dlog = [l for l in _dlog_path.read_text().splitlines() if l.strip()] if _dlog_path.exists() else []
     except Exception:
+        logger.exception("dashboard_decisions_read_failed")
         _dlog = []
     try:
         _tdd_path = ROOT / "overnight/tdd_eval_queue.jsonl"
         _tdd = [l for l in _tdd_path.read_text().splitlines() if l.strip()] if _tdd_path.exists() else []
     except Exception:
+        logger.exception("dashboard_tdd_queue_read_failed")
         _tdd = []
     print(f"   Active    : {len(backlog)}")
     print(f"   Deferred  : {len(deferred)}")

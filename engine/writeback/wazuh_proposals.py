@@ -11,6 +11,13 @@ from datetime import datetime, timezone
 from typing import NoReturn, Optional, List, Tuple
 import hashlib
 
+import logging
+
+from engine.errors import SocAutopilotError
+from engine.observability import record_writeback
+
+logger = logging.getLogger(__name__)
+
 # soc-autopilot - Wazuh Proposal Adapter
 # Appendix Q.3: Writeback Isolation Layer
 
@@ -33,7 +40,7 @@ _dead_letter_queue: List[Tuple] = []
 _dead_letter_lock = threading.Lock()
 
 
-class ProposalError(Exception):
+class ProposalError(SocAutopilotError):
     """Base exception for proposal adapter errors."""
     exit_code: int = 1
     default_message: str = "Proposal error"
@@ -147,28 +154,32 @@ def _close_connection() -> None:
 
 
 def _flush_audit_batch() -> None:
-    """Flush accumulated audit log entries to database."""
+    """Flush accumulated audit log entries to database.
+
+    On success, the flush timer is cancelled to prevent unnecessary
+    rescheduling. On failure, entries are re-queued up to their
+    per-entry max_retries limit; exhausted entries go to the dead-letter queue.
+    """
     global _audit_batch, _audit_flush_timer, _dead_letter_queue
     with _audit_batch_lock:
         if not _audit_batch:
             return
         batch = _audit_batch[:]
         _audit_batch.clear()
-    
+
     if not batch:
         return
-    
+
     # Generate single timestamp for this flush cycle
     flush_timestamp = datetime.now(timezone.utc)
-    
+
     # Prepare batch for insertion with unified timestamp
     insert_batch = []
     for entry in batch:
-        # entry: (proposal_id, action, old_status, new_status, changed_by, changed_at, retry_count)
-        # Replace timestamp with flush_timestamp for batch efficiency
+        # entry: (proposal_id, action, old_status, new_status, changed_by, changed_at, retry_count, max_retries)
         insert_entry = entry[:5] + (flush_timestamp,)
         insert_batch.append(insert_entry)
-    
+
     try:
         conn = _get_connection()
         cursor = conn.cursor()
@@ -177,33 +188,38 @@ def _flush_audit_batch() -> None:
             insert_batch
         )
         conn.commit()
+        # Success: cancel the flush timer — no pending flush needed
+        if _audit_flush_timer is not None:
+            _audit_flush_timer.cancel()
+            _audit_flush_timer = None
     except sqlite3.Error:
         # On failure, increment retry count and re-queue entries that haven't exceeded max retries
         # Move entries that exceeded max retries to dead-letter queue
         retry_batch = []
         dead_letter_entries = []
         for entry in batch:
-            # entry format: (proposal_id, action, old_status, new_status, changed_by, changed_at, retry_count)
+            # entry format: (..., retry_count, max_retries)
             retry_count = entry[6] if len(entry) > 6 else 0
-            if retry_count < _AUDIT_MAX_RETRIES:
+            entry_max_retries = entry[7] if len(entry) > 7 else _AUDIT_MAX_RETRIES
+            if retry_count < entry_max_retries:
                 # Re-queue with incremented retry count, using flush_timestamp
-                retry_entry = entry[:5] + (flush_timestamp, retry_count + 1)
+                retry_entry = entry[:5] + (flush_timestamp, retry_count + 1, entry_max_retries)
                 retry_batch.append(retry_entry)
             else:
                 dead_letter_entries.append(entry)
-        
+
         with _audit_batch_lock:
             # Prepend retry batch so they're tried first, but with backoff via timer
             _audit_batch = retry_batch + _audit_batch
-        
+
         if dead_letter_entries:
             with _dead_letter_lock:
                 _dead_letter_queue.extend(dead_letter_entries)
             # Log dead-letter entries to stderr for visibility
             for entry in dead_letter_entries:
-                print(f"DEAD-LETTER: Audit entry failed after {_AUDIT_MAX_RETRIES} retries: {entry}", file=sys.stderr)
+                print(f"DEAD-LETTER: Audit entry failed after {entry[7] if len(entry) > 7 else _AUDIT_MAX_RETRIES} retries: {entry}", file=sys.stderr)
     finally:
-        if _batch_mode_enabled:
+        if _batch_mode_enabled and _audit_flush_timer is None:
             _schedule_audit_flush()
 
 def _schedule_audit_flush() -> None:
@@ -217,12 +233,21 @@ def _schedule_audit_flush() -> None:
 
 
 def _queue_audit_entry(proposal_id: int, action: str, old_status: Optional[str], 
-                       new_status: str, changed_by: str) -> None:
-    """Queue an audit entry for batch writing."""
+                       new_status: str, changed_by: str, max_retries: int = 3) -> None:
+    """Queue an audit entry for batch writing.
+
+    Args:
+        proposal_id: The proposal ID being audited.
+        action: The action taken (SUBMIT, APPROVE, REJECT, etc.).
+        old_status: Previous status (None for new proposals).
+        new_status: New status after the action.
+        changed_by: Identifier of the user/system making the change.
+        max_retries: Maximum number of retry attempts on flush failure (default: 3).
+    """
     if not _batch_mode_enabled:
         return
-    # Entry format: (proposal_id, action, old_status, new_status, changed_by, changed_at, retry_count)
-    entry = (proposal_id, action, old_status, new_status, changed_by, datetime.now(timezone.utc), 0)
+    # Entry format: (proposal_id, action, old_status, new_status, changed_by, changed_at, retry_count, max_retries)
+    entry = (proposal_id, action, old_status, new_status, changed_by, datetime.now(timezone.utc), 0, max_retries)
     with _audit_batch_lock:
         _audit_batch.append(entry)
         if len(_audit_batch) >= _AUDIT_BATCH_SIZE:
@@ -376,8 +401,10 @@ def submit_proposal(key: str, value: str, changed_by: str = "cli") -> int:
         conn.commit()
         proposal_id = cursor.lastrowid
         _queue_audit_entry(proposal_id, "SUBMIT", None, "pending", changed_by)
+        record_writeback("wazuh_proposals", True)
         return proposal_id
     except sqlite3.Error as e:
+        record_writeback("wazuh_proposals", False)
         raise ProposalStorageError(f"Failed to submit proposal: {e}")
 
 
@@ -417,7 +444,9 @@ def approve_proposal(proposal_id: int, approval_token: str, changed_by: str = "c
         )
         conn.commit()
         _queue_audit_entry(proposal_id, "APPROVE", "pending", "approved", changed_by)
+        record_writeback("wazuh_proposals", True)
     except sqlite3.Error as e:
+        record_writeback("wazuh_proposals", False)
         raise ProposalStorageError(f"Failed to approve proposal: {e}")
 
 
@@ -453,7 +482,9 @@ def reject_proposal(proposal_id: int, changed_by: str = "cli") -> None:
         )
         conn.commit()
         _queue_audit_entry(proposal_id, "REJECT", "pending", "rejected", changed_by)
+        record_writeback("wazuh_proposals", True)
     except sqlite3.Error as e:
+        record_writeback("wazuh_proposals", False)
         raise ProposalStorageError(f"Failed to reject proposal: {e}")
 
 
@@ -818,6 +849,7 @@ def main() -> NoReturn:
             print(f"Cleared {count} dead-letter entries")
         
     except ProposalError as e:
+        logger.exception("proposal_error_swallowed_in_wazuh_writeback")
         print(str(e), file=sys.stderr)
         sys.exit(e.exit_code)
     except Exception as e:

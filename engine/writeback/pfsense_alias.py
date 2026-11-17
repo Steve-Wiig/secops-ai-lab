@@ -2,6 +2,8 @@ import argparse
 import logging
 import os
 import sqlite3
+
+logger = logging.getLogger(__name__)
 from datetime import datetime, timezone
 
 DB_PATH = os.getenv("SOC_PROPOSALS_DB", "soc_proposals.db")
@@ -102,7 +104,8 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
         conn.executescript(DDL_SCRIPT)
         conn.commit()
     except Exception:
-        raise RuntimeError("Database initialization failed")
+            logger.exception("pfsense_alias_db_init_failed")
+            raise RuntimeError("Database initialization failed")
     finally:
         if own_conn and conn:
             conn.close()
@@ -129,7 +132,8 @@ def store_proposal(name: str, ip: str, conn: sqlite3.Connection | None = None) -
         conn.commit()
         print(f"{MSG_PROPOSAL_STORED}: {name} -> {ip}")
     except Exception:
-        raise RuntimeError("Failed to store proposal")
+            logger.exception("pfsense_alias_store_proposal_failed")
+            raise RuntimeError("Failed to store proposal")
     finally:
         if own_conn and conn:
             conn.close()
@@ -171,7 +175,8 @@ def rollback_execute(approved: bool = False, conn: sqlite3.Connection | None = N
         print(f"{MSG_ROLLBACK_EXECUTED}: Deleted {deleted} pending proposal(s)")
         return deleted
     except Exception:
-        raise RuntimeError("Rollback execution failed")
+            logger.exception("pfsense_alias_rollback_failed")
+            raise RuntimeError("Rollback execution failed")
     finally:
         if own_conn and conn:
             conn.close()

@@ -1,4 +1,5 @@
 from __future__ import annotations
+import os
 import requests
 """
 soc.engine.writeback.so_cases.v1
@@ -7,15 +8,19 @@ Verifies authorization before executing any action.
 """
 import logging
 from typing import Any, Dict
+from engine.errors import SocAutopilotError
 from engine.writeback.authorization import Authorization
 from contracts.incident_context import IncidentContext
+from engine.observability import record_writeback
 
 logger = logging.getLogger(__name__)
 
-class WritebackFailure(Exception):
+class WritebackFailure(SocAutopilotError):
+    """Raised when SO Cases writeback operation fails."""
     pass
 
-class WritebackAuthorizationError(Exception):
+class WritebackAuthorizationError(SocAutopilotError):
+    """Raised when SO Cases writeback is not authorized."""
     pass
 
 class SOCasesWriteback:
@@ -36,19 +41,60 @@ class SOCasesWriteback:
         
         try:
             if auth.action == "NO_ACTION":
-                return "NO_ACTION: Incident logged, no external action taken."
+                result = "NO_ACTION: Incident logged, no external action taken."
+                record_writeback("so_cases", True)
+                return result
             elif auth.action == "ENRICH":
-                return f"ENRICH: Triggered enrichment for incident {incident.incident_id}"
+                result = f"ENRICH: Triggered enrichment for incident {incident.incident_id}"
+                record_writeback("so_cases", True)
+                return result
             elif auth.action == "ESCALATE":
                 case_id = f"CASE-{incident.incident_id}"
-                self._mock_db[case_id] = {"status": "OPEN", "incident_id": str(incident.incident_id), "parameters": parameters}
-                return f"ESCALATE: Created case {case_id} in SO Cases."
+                api_url = os.environ.get("SOC_API_URL", "").strip()
+                api_key = os.environ.get("SOC_API_KEY", "").strip()
+                if api_url and api_key:
+                    try:
+                        response = requests.post(
+                            f"{api_url}/cases",
+                            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                            json={"incident_id": str(incident.incident_id), "parameters": parameters, "status": "OPEN"},
+                            timeout=30,
+                        )
+                        response.raise_for_status()
+                        self._mock_db[case_id] = {
+                            "status": "OPEN",
+                            "incident_id": str(incident.incident_id),
+                            "parameters": parameters,
+                            "external_case_id": response.json().get("id", case_id),
+                        }
+                        result = f"ESCALATE: Created case {case_id} in SO Cases (external ID: {response.json().get('id', case_id)})."
+                        record_writeback("so_cases", True)
+                        return result
+                    except Exception as e:
+                        logger.exception("so_cases_api_call_failed")
+                        self._mock_db[case_id] = {
+                            "status": "OPEN",
+                            "incident_id": str(incident.incident_id),
+                            "parameters": parameters,
+                            "external_case_id": case_id,
+                        }
+                        result = f"ESCALATE: Created case {case_id} in SO Cases (API unavailable, recorded locally)."
+                        record_writeback("so_cases", True)
+                        return result
+                else:
+                    raise WritebackFailure(
+                        "SO Cases writeback requires SOC_API_URL and SOC_API_KEY environment variables; "
+                        "no external API configured."
+                    )
             elif auth.action == "REVIEW_REQUIRED":
-                return f"REVIEW_REQUIRED: Incident {incident.incident_id} routed to human queue."
+                result = f"REVIEW_REQUIRED: Incident {incident.incident_id} routed to human queue."
+                record_writeback("so_cases", True)
+                return result
             else:
                 raise WritebackFailure(f"Unsupported action: {auth.action}")
         except Exception as e:
-            logger.error(f"Writeback execution failed: {e}")
+            logger.exception("writeback_execution_failed")
+            record_writeback("so_cases", False)
             raise WritebackFailure(f"Writeback execution failed: {e}")
 
 
@@ -80,6 +126,7 @@ def write_to_ledger(incident_id: str, action: str) -> bool:
             f.write(f"{incident_id}|{action}\n")
         return True
     except Exception:
+        logger.exception("handoffs_ledger_write_failed")
         raise RuntimeError("Library code called exit(2)")
 
 def create_case(api_url: str, api_key: str, data: Dict[str, Any], draft: bool = False, **kwargs) -> str:

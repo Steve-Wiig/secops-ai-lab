@@ -1,0 +1,353 @@
+﻿LOCAL STATIC AUDIT (deterministic, no LLM, no network)
+Generated: 2026-11-15 16:39:55
+Repo: D:\Secops-ai-lab\secops-ai-lab
+READ-ONLY: zero source files modified. This report is the only write.
+
+======================================================================
+1. INVENTORY
+======================================================================
+Python files total : 422
+Source (non-test)  : 182
+Test files         : 240
+  tests                  240
+  engine                 70
+  tools                  57
+  overnight              23
+  contracts              10
+  scripts                7
+  memory                 3
+  orchestrator           3
+  simulator              3
+  debug_regex.py         1
+  final_commit_prep.py   1
+  isolated_worker_runner.py 1
+  setup_step1.py         1
+  analysis               1
+  edge                   1
+
+======================================================================
+2. LEFTOVER ARTIFACTS (slop candidates)
+======================================================================
+Backup/patch artifacts: 86
+  .aider-desk\tasks\07c33e65\settings.json.1794705474899.r7tx7jzn3s.tmp
+  .aider-desk\tasks\416be8ca\todos.json.1794712904710.9hk78lw4ifg.tmp
+  .aider-desk\tasks\416be8ca\todos.json.1794712904710.y60mmf6bakb.tmp
+  .aider-desk\tasks\416be8ca\todos.json.1794712931769.wld6cf1xn4e.tmp
+  .aider-desk\tasks\4d454d6a\todos.json.1794703610485.leikjkrptd.tmp
+  .aider-desk\tasks\4d454d6a\todos.json.1794703610485.r790g9gbh3n.tmp
+  .aider-desk\tasks\4d454d6a\todos.json.1794703667209.5wyepvs2nv7.tmp
+  .aider-desk\tasks\4d454d6a\todos.json.1794703685938.y4tzqo1vw1f.tmp
+  .aider-desk\tasks\4d454d6a\todos.json.1794703692105.vrf72rb5xkq.tmp
+  .aider-desk\tasks\4d454d6a\todos.json.1794703698988.aw4cj982afb.tmp
+  .aider-desk\tasks\4d454d6a\todos.json.1794703843580.6jvr50y184.tmp
+  .aider-desk\tasks\4d454d6a\todos.json.1794703843580.ne8pfd1r1vh.tmp
+  .aider-desk\tasks\4d454d6a\todos.json.1794704111138.jv4si4hjyj.tmp
+  .aider-desk\tasks\4d454d6a\todos.json.1794704111138.msg43ikrz39.tmp
+  .aider-desk\tasks\4d454d6a\todos.json.1794704111138.snniuyhk27.tmp
+  .aider-desk\tasks\4e766b75\todos.json.1794706981835.61ghiz27zbt.tmp
+  .aider-desk\tasks\4e766b75\todos.json.1794706981835.is0vh191jon.tmp
+  .aider-desk\tasks\4e766b75\todos.json.1794706981835.mzhiilt7y5.tmp
+  .aider-desk\tasks\4e766b75\todos.json.1794706981835.yn2fpmwuyz.tmp
+  .aider-desk\tasks\4e766b75\todos.json.1794707109986.lhcsxtp27np.tmp
+  .aider-desk\tasks\6a99be38\todos.json.1794711702910.lu05ikol58p.tmp
+  .aider-desk\tasks\6a99be38\todos.json.1794711702910.v7cxjvv64o.tmp
+  .aider-desk\tasks\6a99be38\todos.json.1794711702911.rjw82wim4g.tmp
+  .aider-desk\tasks\6a99be38\todos.json.1794711994674.ca0ievwdhd.tmp
+  .aider-desk\tasks\6a99be38\todos.json.1794711994674.gi8k7x4zavo.tmp
+  .aider-desk\tasks\6a99be38\todos.json.1794711994674.y0x9y3u2vll.tmp
+  .aider-desk\tasks\94510a20\todos.json.1794701302975.ieua8xgqyy.tmp
+  .aider-desk\tasks\94510a20\todos.json.1794702487757.3xv9a9tm9s8.tmp
+  .aider-desk\tasks\94510a20\todos.json.1794702487757.70pa38tc01i.tmp
+  .aider-desk\tasks\94510a20\todos.json.1794702487757.m7ou7tg9i2.tmp
+  .aider-desk\tasks\94510a20\todos.json.1794702487758.0im52z3eyxhp.tmp
+  .aider-desk\tasks\af24a5d7\settings.json.1794704542003.7zyqqa7gnr7.tmp
+  .aider-desk\tasks\af24a5d7\todos.json.1794704744743.jqdwt2us7gl.tmp
+  .aider-desk\tasks\af24a5d7\todos.json.1794704744743.stun73arfk.tmp
+  .aider-desk\tasks\af24a5d7\todos.json.1794704855531.0yq3k4b4eth.tmp
+  .aider-desk\tasks\af24a5d7\todos.json.1794704855531.9uoobkwpg6.tmp
+  .aider-desk\tasks\af24a5d7\todos.json.1794704855531.kf3uizzrnm.tmp
+  .aider-desk\tasks\b9a5bda1\settings.json.1794709652403.9nhnj40778k.tmp
+  .aider-desk\tasks\b9a5bda1\todos.json.1794709766051.od2g75q2c9n.tmp
+  .aider-desk\tasks\b9a5bda1\todos.json.1794709989393.a13cwrpp0h.tmp
+  .aider-desk\tasks\b9a5bda1\todos.json.1794709989393.k0hov66j5l.tmp
+  .aider-desk\tasks\b9a5bda1\todos.json.1794709989393.wcq4v820d4.tmp
+  .aider-desk\tasks\b9a5bda1\todos.json.1794709989393.yxez2cckhz.tmp
+  .aider-desk\tasks\b9a5bda1\todos.json.1794709989394.ctvkn4j7e47.tmp
+  .aider-desk\tasks\b9a5bda1\todos.json.1794709989394.ezuf0znozz7.tmp
+  .aider-desk\tasks\c956f29a\settings.json.1794695868631.z1r09hbn7js.tmp
+  contracts\promotion_state.py.bak
+  contracts\slm_recommendation.py.bak
+  contracts\worker_identity.py.bak
+  edge\pi_consumer.py.bak
+  engine\writeback\pfsense_alias.py.bak
+  engine\writeback\so_cases.py.bak
+  engine\writeback\thehive.py.bak
+  engine\writeback\wazuh_proposals.py.bak
+  engine\advisory_provenance.py.bak
+  engine\aider_budget_shim.py.bak
+  engine\aider_development_worker.py.bak
+  engine\aider_provider.py.bak
+  engine\alert_enrichment.py.bak
+  engine\audit_telemetry.py.bak
+  engine\autopilot_runner.py.bak
+  engine\consensus_gate.py.bak
+  engine\enrichment_scheduler.py.bak
+  engine\failure_autopsy.py.bak
+  engine\intake_wazuh.py.bak
+  engine\model_registry.py.bak
+  engine\openrouter_catalog.py.bak
+  engine\quota_ledger.py.bak
+  engine\sanitization_pipeline.py.bak
+  engine\sigma_parser.py.bak
+  engine\strict_queue_transitions.py.bak
+  engine\strict_quorum.py.bak
+  engine\telemetry.py.bak
+  orchestrator\context_stitcher.py.bak
+  orchestrator\model_registry.py.bak
+  overnight\openrouter_quota.py.bak
+  tools\diagnostics\audit_dashboard_readonly.py.bak
+  tools\dashboard.py.bak
+  tools\dependency_mapper.py.bak
+  tools\hash_chain_concurrency_check.py.bak
+  tools\llm_analyze.py.bak
+  tools\pi_redis_ingestor.py.bak
+  tools\sanitization_entropy_check.py.bak
+  tools\sanitization_field_policy_check.py.bak
+  tools\sanitization_redaction_check.py.bak
+  tools\shadow_canary.py.bak
+Debug/scratch scripts: 2
+  debug_regex.py
+  scripts\temp_resource_leak_scan.py
+
+======================================================================
+3. PLACEHOLDER TEST DETECTION (heuristic: assert True only)
+======================================================================
+Test files with def test_: checked 240
+Placeholder-only files   : 79
+  tests\test_aider_budget_shim.py
+  tests\test_aider_development_worker.py
+  tests\test_aider_provider.py
+  tests\test_alert_enricher.py
+  tests\test_alert_models.py
+  tests\test_alert_pipeline.py
+  tests\test_alert_simulator.py
+  tests\test_analyze_drain_log.py
+  tests\test_analyze_escalations_readonly.py
+  tests\test_analyze_escalations_readonly_v2.py
+  tests\test_analyze_escalations_readonly_v3.py
+  tests\test_audit.py
+  tests\test_audit_dashboard_readonly.py
+  tests\test_audit_equivalence_patterns_readonly.py
+  tests\test_audit_high_risk_routing_readonly.py
+  tests\test_audit_manual_review_readonly.py
+  tests\test_audit_tdd_prompt_change_readonly.py
+  tests\test_audit_telemetry.py
+  tests\test_authorization.py
+  tests\test_autopilot_runner.py
+  tests\test_batch_aider.py
+  tests\test_build_efficacy_matrix.py
+  tests\test_consensus_gate.py
+  tests\test_correlation_engine.py
+  tests\test_dashboard.py
+  tests\test_deferred_dedup.py
+  tests\test_dependency_mapper.py
+  tests\test_detection_models.py
+  tests\test_deterministic_enrichment.py
+  tests\test_deterministic_policy.py
+
+======================================================================
+4. HARDCODED SECRET SCAN (pattern-definition files excluded)
+======================================================================
+  matches: 4
+  tests\test_eve_sanitization.py:7: HIGH_ENTROPY_STRING = "AKIAEXAMPLE1234567890abcdefghijklmnopqrstuvwxyz1234567890"
+  tests\test_sanitization_entropy.py:23: aws_key = "AKIAEXAMPLE123456789"
+  tests\test_wiki_sanitization_check.py:11: text = "My AWS key is AKIAIOSFODNN7EXAMPLE"
+  tests\test_wiki_sanitization_check.py:13: assert any(r[0] == "AWS_KEY" and r[1] == "AKIAIOSFODNN7EXAMPLE" for r in results)
+
+======================================================================
+5. DANGEROUS CONSTRUCTS (review, not verdict)
+======================================================================
+-- shell=True
+  matches: 1
+  final_commit_prep.py:20: shell=True, capture_output=True, text=True
+-- eval()
+  none
+-- exec()
+  none
+-- os.environ.copy()
+  matches: 1
+  scripts\e2e_dry_run.py:75: env = os.environ.copy()
+-- pickle load
+  none
+-- yaml.load()
+  none
+
+======================================================================
+6. SWALLOWED EXCEPTIONS + SLOP MARKERS
+======================================================================
+  engine\aider_development_worker.py:254: except->pass
+  engine\aider_development_worker.py:262: except->pass
+  engine\aider_development_worker.py:661: except->pass
+  engine\development_budget_broker.py:130: except->pass
+  engine\development_budget_broker.py:161: except->pass
+  engine\development_budget_broker.py:172: except->pass
+  engine\ioc_extractor.py:257: except->pass
+  engine\slm_triage_worker.py:340: except->pass
+  memory\retention.py:94: except->pass
+  overnight\budget_manager.py:107: except->pass
+  overnight\codebase_auditor.py:100: except->pass
+  overnight\code_reviewer.py:310: except->pass
+  overnight\llm_client.py:107: except->pass
+  overnight\llm_client.py:171: except->pass
+  overnight\llm_client.py:260: except->pass
+  overnight\llm_client.py:539: except->pass
+  overnight\llm_client.py:627: except->pass
+  overnight\llm_client.py:883: except->pass
+  overnight\openrouter_quota.py:76: except->pass
+  overnight\openrouter_quota.py:95: except->pass
+except->pass total: 39
+TODO/FIXME/XXX/HACK/STUB markers: 11
+raise NotImplementedError sites: 0
+
+======================================================================
+7. PASS 1-7 FIX PERSISTENCE (deterministic spot checks)
+======================================================================
+[PASS] worker: os.environ.copy() absent
+[PASS] sandbox: --unshare-cgroup present
+[PASS] sandbox: "--proc" mount absent
+[PASS] sandbox: "--dev" mount absent
+[PASS] git_isolation: _validate_branch_name present
+[PASS] quota: AUTOPILOT STUBS section absent
+[PASS] consensus: _enforce_no_cot_or_markdown present
+[PASS] consensus: _gemini_lock present
+[PASS] enrichment: _ALLOWED_TABLES present
+[PASS] thehive: exactly one def call_thehive_api
+[PASS] wazuh: max_retries bound present
+[PASS] sealer: cursor.close() present
+[PASS] redis_state: breaker TTL expire() present
+[PASS] file exists: scripts\pre_commit_secret_scan.py
+[PASS] file exists: .pre-commit-config.yaml
+[PASS] file exists: .github\workflows\secret-scan.yml
+[PASS] file exists: engine\observability.py
+[PASS] file exists: engine\sanitization_common.py
+[PASS] file exists: engine\errors.py
+
+======================================================================
+8. ENV VAR SURFACE (config drift baseline)
+======================================================================
+Distinct env vars referenced in source: 87
+  ALLOW_PAID_CALLS
+  ARCHIVE_BASE
+  BACKLOG_TASK_DESCRIPTION
+  BACKPRESSURE_THRESHOLD
+  CI_PIPELINE_ID
+  CMR_MOUNT
+  CONFIG_FILE
+  CREDENTIAL_SANITIZER_LOG_FILE
+  DEFEAT_THRESHOLD
+  EMBEDDING_DIM
+  EMBEDDING_DOC_PREFIX
+  EMBEDDING_QUERY_PREFIX
+  EMBEDDING_SERVICE_URL
+  ENTROPY_THRESHOLD
+  GEMINI_API_KEY
+  GEMINI_CIRCUIT_BREAKER_THRESHOLD
+  GEMINI_COOLDOWN_SEC
+  GROQ_API_KEY
+  HANDOFF_LOG_PATH
+  HASH_CHAIN_LEDGER
+  HMAC_SECRET
+  HOME
+  IS_BACKLOG_TASK
+  LAB_URL
+  LEDGER_PATH
+  LOCALAPPDATA
+  MAX_QUEUE_DEPTH
+  MISTRAL_API_KEY
+  OPENROUTER_API_KEY
+  OPENROUTER_FREE_MODEL
+  PATH
+  PG_POOL_MAXCONN
+  PG_POOL_MINCONN
+  PROJECT_ROOT
+  QUEUE_API_ENDPOINT
+  QUEUE_SERVICE_TOKEN
+  QUOTA_LEDGER_DB_PATH
+  QUOTA_LEDGER_POOL_CONNECTIONS
+  RECOVERY_MANIFEST_FILE
+  REDIS_DB
+  REDIS_HOST
+  REDIS_PASSWORD
+  REDIS_PORT
+  REDIS_URL
+  REQUIRED_RECOVERY_LOG_PATTERN
+  RETENTION_DAYS
+  SANITIZER_ANALYTICAL_FIELDS
+  SANITIZER_CONFIG
+  SCHEMA_PATH
+  SLM_DEFAULTS_CONFIG
+  SLM_ENV
+  SLM_INDEX_SCHEMA_VERSION
+  SLM_MAX_SHARD_SIZE_GB
+  SOC_ALLOW_UNAUTHENTICATED_REDIS
+  SOC_API_KEY
+  SOC_API_URL
+  SOC_AUTOPILOT_AIDER_TIMEOUT
+  SOC_AUTOPILOT_DEVELOPMENT_WORKER
+  SOC_BATCH_SIZE
+  SOC_DB_HOST
+  SOC_DB_NAME
+  SOC_DB_PASSWORD
+  SOC_DB_PATH
+  SOC_DB_PORT
+  SOC_DB_USER
+  SOC_DBNAME
+  SOC_HOST
+  SOC_LOG_PATH
+  SOC_MOCK_LLM_URL
+  SOC_PASSWORD
+  SOC_PORT
+  SOC_PROPOSALS_DB
+  SOC_QUEUE_PATH
+  SOC_ROUTING_MODE
+  SOC_USER
+  STALE_THRESHOLD_SECONDS
+  TRIAGE_DB_PATH
+  TRIAGE_LOG_FILE
+  VRAM_BUDGET_MB
+  WAZUH_AUDIT_BATCH_MODE
+  WAZUH_AUDIT_BATCH_SIZE
+  WAZUH_AUDIT_FLUSH_INTERVAL
+  WAZUH_AUDIT_MAX_RETRIES
+  WAZUH_DB_PATH
+  WAZUH_PROPOSALS_DB
+  XDG_CACHE_HOME
+  ZSTD_COMMAND
+
+======================================================================
+9. SYNTAX CHECK (ast.parse - no bytecode written)
+======================================================================
+Parsed 422 files, 0 syntax errors
+
+======================================================================
+10. GIT STATE
+======================================================================
+Branch: master
+Uncommitted entries: 30
+   M .env.example
+  A  .github/workflows/secret-scan.yml
+  A  .pre-commit-config.yaml
+  A  DECISION_BRIEF.md
+  A  REMEDIATION_LOG_PASS7.txt
+  A  docs/broker_rate_limit_analysis.md
+  A  docs/fork_safety_audit.md
+  A  docs/import_cycle_analysis.md
+  A  docs/sanitizer_cache_analysis.md
+   M engine/consensus_gate.py
+   M engine/hash_chain_sealer.py
+   M engine/openrouter_catalog.py
+   M engine/sanitization_common.py
+   M engine/writeback/wazuh_proposals.py
+  AD scripts/temp_config_audit.py
+
+Report written to: D:\Secops-ai-lab\secops-ai-lab\LOCAL_STATIC_AUDIT.txt

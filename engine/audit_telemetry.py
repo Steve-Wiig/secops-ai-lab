@@ -9,9 +9,11 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Dict
 
+from engine.errors import SocAutopilotError
+
 logger = logging.getLogger(__name__)
 
-class MandatoryTelemetryFailure(Exception):
+class MandatoryTelemetryFailure(SocAutopilotError):
     """Raised when a mandatory audit event cannot be written."""
     pass
 

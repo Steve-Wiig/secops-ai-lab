@@ -142,7 +142,7 @@ def is_ast_defeated(source_code: str) -> bool:
 
     except Exception as e:
         # HARDENED: Fail closed with telemetry
-        logging.error(f'CONTROL-PLANE FAILURE in defeat_ledger.py: {e}')
+        logging.error(f'CONTROL-PLANE FAILURE in defeat_ledger.py: {e}', exc_info=True)
         raise
 
     return False

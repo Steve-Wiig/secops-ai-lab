@@ -4,7 +4,10 @@ Makes status transitions impossible to bypass.
 No caller should have to call a safety gate first.
 """
 
-class StateTransitionViolation(Exception):
+from engine.errors import SocAutopilotError
+
+
+class StateTransitionViolation(SocAutopilotError):
     pass
 
 VALID_TRANSITIONS = {

@@ -18,11 +18,16 @@ Response:
 from __future__ import annotations
 
 import json
+import logging
 import socket
 import threading
+import time
+from collections import deque
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import TracebackType
+
+logger = logging.getLogger(__name__)
 
 from overnight.budget_manager import APIBudgetManager
 
@@ -49,6 +54,11 @@ _MAX_REQUEST_LINE_BYTES = 65536
 # Chunk size used when draining a client connection's socket buffer.
 _RECV_CHUNK_BYTES = 4096
 
+# Rate limiting: maximum connections per window per broker instance.
+# Prevents DoS via rapid socket connections from a single worker or attacker.
+_RATE_LIMIT_MAX_CONNECTIONS = 100
+_RATE_LIMIT_WINDOW_SECONDS = 60
+
 
 class DevelopmentBudgetBroker:
     """Threaded Unix-socket broker backed by the shared API budget.
@@ -66,6 +76,8 @@ class DevelopmentBudgetBroker:
         socket_path: Path | None = None,
         allowed_provider: str | None = None,
         allowed_model: str | None = None,
+        allowed_providers: set[str] | None = None,
+        allowed_models: set[str] | None = None,
     ) -> None:
         self.budget = budget or APIBudgetManager()
         self.socket_path = Path(socket_path) if socket_path else None
@@ -79,6 +91,19 @@ class DevelopmentBudgetBroker:
             if isinstance(allowed_model, str) and allowed_model.strip()
             else None
         )
+        # Set-based allowlists take precedence over single-value params.
+        self.allowed_providers = (
+            {p.strip() for p in allowed_providers if p.strip()}
+            if isinstance(allowed_providers, (set, list, tuple))
+            else None
+        )
+        self.allowed_models = (
+            {m.strip() for m in allowed_models if m.strip()}
+            if isinstance(allowed_models, (set, list, tuple))
+            else None
+        )
+        # Connection timestamps for sliding-window rate limiting.
+        self._connection_times: deque[float] = deque()
         self._server: socket.socket | None = None
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
@@ -176,6 +201,20 @@ class DevelopmentBudgetBroker:
             conn: The accepted client connection. Left open/closed by the
                 caller (the `with conn:` block in `_serve`).
         """
+        # Sliding-window rate limiting: reject if too many connections in
+        # the configured window, preventing DoS via rapid socket connections.
+        now = time.monotonic()
+        window_start = now - _RATE_LIMIT_WINDOW_SECONDS
+        while self._connection_times and self._connection_times[0] < window_start:
+            self._connection_times.popleft()
+        if len(self._connection_times) >= _RATE_LIMIT_MAX_CONNECTIONS:
+            self._send(
+                conn,
+                {"ok": False, "error": "RATE_LIMITED"},
+            )
+            return
+        self._connection_times.append(now)
+
         buffer = b""
 
         # Read until we have a full request line, the client disconnects, or
@@ -227,7 +266,19 @@ class DevelopmentBudgetBroker:
 
         provider = provider.strip()
 
-        if (
+        # Allowlist validation: set-based allowlists take precedence over
+        # single-value params for backward compatibility.
+        if self.allowed_providers is not None:
+            if provider not in self.allowed_providers:
+                self._send(
+                    conn,
+                    {
+                        "ok": False,
+                        "error": "PROVIDER_NOT_AUTHORIZED",
+                    },
+                )
+                return
+        elif (
             self.allowed_provider is not None
             and provider != self.allowed_provider
         ):
@@ -240,7 +291,17 @@ class DevelopmentBudgetBroker:
             )
             return
 
-        if (
+        if self.allowed_models is not None:
+            if model is None or model not in self.allowed_models:
+                self._send(
+                    conn,
+                    {
+                        "ok": False,
+                        "error": "MODEL_NOT_AUTHORIZED",
+                    },
+                )
+                return
+        elif (
             self.allowed_model is not None
             and model != self.allowed_model
         ):
@@ -255,7 +316,19 @@ class DevelopmentBudgetBroker:
 
         try:
             reserved = self.budget.reserve_call(provider, model)
-        except Exception:
+        except OSError as exc:
+            # Infrastructure/storage failure (lock file, usage file) —
+            # distinguishable from budget exhaustion and other errors.
+            logger.exception("budget.reserve_call storage failure: %s", exc)
+            self._send(
+                conn,
+                {"ok": False, "error": "BUDGET_STORAGE_FAILURE"},
+            )
+            return
+        except Exception as exc:
+            # Unexpected infrastructure failure — caller cannot recover,
+            # but error code distinguishes it from budget exhaustion.
+            logger.exception("budget.reserve_call unexpected failure: %s", exc)
             self._send(conn, {"ok": False, "error": "BUDGET_CONTROL_FAILURE"})
             return
 
