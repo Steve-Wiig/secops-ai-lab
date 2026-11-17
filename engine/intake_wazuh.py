@@ -15,6 +15,8 @@ from typing import Any
 from engine.errors import SocAutopilotError
 from engine.queue_priority import severity_to_priority
 
+logger = logging.getLogger(__name__)
+
 try:
     from platformdirs import user_data_dir, user_log_dir
     HAS_PLATFORMDIRS = True

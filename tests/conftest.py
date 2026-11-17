@@ -34,7 +34,7 @@ def neutralize_network():
     """Prevent tests from making real HTTP requests."""
     mock_session = MagicMock()
     mock_session.request.return_value = MagicMock(status_code=200, json=lambda: {})
-    with patch("requests.Session", return_value=mock_session), \
-         patch("requests.get", return_value=MagicMock(status_code=200, json=lambda: {})), \
-         patch("requests.post", return_value=MagicMock(status_code=200, json=lambda: {})):
+    with patch("requests.Session", return_value=mock_session, create=True), \
+         patch("requests.get", return_value=MagicMock(status_code=200, json=lambda: {}), create=True), \
+         patch("requests.post", return_value=MagicMock(status_code=200, json=lambda: {}), create=True):
         yield

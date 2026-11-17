@@ -1,84 +1,70 @@
-"""Integration test stub for so_cases.py ESCALATE path with mocked SOC_API_URL/SOC_API_KEY."""
+"""Integration tests for so_cases.py ESCALATE path.
+
+Uses the real Authorization contract via create_authorization() so the
+authorization gate (action/target/incident/param-hash/expiry) is genuinely
+exercised. Patches module-level requests.post because that is what
+SOCasesWriteback.execute actually calls.
+"""
 from __future__ import annotations
 
-import json
-import os
 import sys
 from pathlib import Path
-from types import ModuleType
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-# Mock requests module since it may not be installed in test environment
-mock_requests = ModuleType("requests")
-mock_requests.Session = type("Session", (), {"post": lambda self, *a, **k: None})
-sys.modules["requests"] = mock_requests
-
+from engine.writeback.authorization import create_authorization  # noqa: E402
 from engine.writeback.so_cases import SOCasesWriteback, WritebackFailure  # noqa: E402
+
+PARAMS = {"title": "Test incident"}
+API_ENV = {"SOC_API_URL": "https://soc.example.com/api", "SOC_API_KEY": "test-key-123"}
+
+
+def _auth(incident_id="INC-001", action="ESCALATE"):
+    return create_authorization(
+        decision_id="DEC-001", incident_id=incident_id,
+        action=action, target="so_cases", parameters=PARAMS,
+    )
+
+
+def _incident(incident_id="INC-001"):
+    return SimpleNamespace(incident_id=incident_id)
+
+
+def _ok_response():
+    r = MagicMock()
+    r.status_code = 200
+    r.json.return_value = {"id": "case-12345"}
+    r.raise_for_status.return_value = None
+    return r
 
 
 class TestSoCasesEscalatePath:
-    """Integration test stub for ESCALATE path with mocked SOC_API_URL/SOC_API_KEY."""
-
     def test_escalate_with_mocked_api_success(self):
-        """ESCALATE path succeeds when SOC API returns 200."""
-        mock_response = type("MockResponse", (), {
-            "status_code": 200,
-            "json": lambda self: {"id": "case-12345"},
-            "raise_for_status": lambda self: None,
-        })()
-
-        auth = type("Auth", (), {"action": "ESCALATE"})()
-        incident = type("Incident", (), {"incident_id": "INC-001"})()
-
-        with patch.dict(os.environ, {"SOC_API_URL": "https://soc.example.com/api", "SOC_API_KEY": "test-key-123"}):
-            with patch.object(mock_requests.Session, "post", return_value=mock_response):
-                writer = SOCasesWriteback()
-                result = writer.execute(incident, auth, {"title": "Test incident"})
-                assert "case-12345" in result
-                assert "ESCALATE" in result
+        with patch.dict("os.environ", API_ENV), \
+             patch("requests.post", return_value=_ok_response()):
+            result = SOCasesWriteback().execute(_auth(), _incident(), PARAMS)
+        assert "case-12345" in result
+        assert "ESCALATE" in result
 
     def test_escalate_with_mocked_api_failure(self):
-        """ESCALATE path falls back to local recording when API is unavailable."""
-        mock_conn_error = type("ConnectionError", (Exception,), {})
-
-        auth = type("Auth", (), {"action": "ESCALATE"})()
-        incident = type("Incident", (), {"incident_id": "INC-002"})()
-
-        with patch.dict(os.environ, {"SOC_API_URL": "https://soc.example.com/api", "SOC_API_KEY": "test-key-123"}):
-            with patch.object(mock_requests.Session, "post", side_effect=mock_conn_error("API unreachable")):
-                writer = SOCasesWriteback()
-                result = writer.execute(incident, auth, {"title": "Test incident"})
-                assert "INC-002" in result
+        with patch.dict("os.environ", API_ENV), \
+             patch("requests.post", side_effect=ConnectionError("API unreachable")):
+            result = SOCasesWriteback().execute(_auth(), _incident(), PARAMS)
+        assert "recorded locally" in result
 
     def test_escalate_without_api_config_raises(self):
-        """ESCALATE path raises WritebackFailure when API not configured."""
-        auth = type("Auth", (), {"action": "ESCALATE"})()
-        incident = type("Incident", (), {"incident_id": "INC-003"})()
-
-        with patch.dict(os.environ, {}, clear=True):
-            writer = SOCasesWriteback()
-            try:
-                writer.execute(incident, auth, {"title": "Test incident"})
-            except WritebackFailure:
-                return
-            raise AssertionError("Expected WritebackFailure when API not configured")
+        with patch.dict("os.environ", {"SOC_API_URL": "", "SOC_API_KEY": ""}):
+            with pytest.raises(WritebackFailure):
+                SOCasesWriteback().execute(_auth(), _incident(), PARAMS)
 
     def test_escalate_records_to_mock_db_on_success(self):
-        """ESCALATE path records case in _mock_db on successful API call."""
-        mock_response = type("MockResponse", (), {
-            "status_code": 200,
-            "json": lambda self: {"id": "case-999"},
-            "raise_for_status": lambda self: None,
-        })()
-
-        auth = type("Auth", (), {"action": "ESCALATE"})()
-        incident = type("Incident", (), {"incident_id": "INC-004"})()
-
-        with patch.dict(os.environ, {"SOC_API_URL": "https://soc.example.com/api", "SOC_API_KEY": "test-key-123"}):
-            with patch.object(mock_requests.Session, "post", return_value=mock_response):
-                writer = SOCasesWriteback()
-                writer.execute(incident, auth, {"title": "Test incident"})
-                # Verify the case was recorded in mock_db
-                assert len(writer._mock_db) > 0
+        writer = SOCasesWriteback()
+        with patch.dict("os.environ", API_ENV), \
+             patch("requests.post", return_value=_ok_response()):
+            writer.execute(_auth(), _incident(), PARAMS)
+        assert "CASE-INC-001" in writer._mock_db
+        assert writer._mock_db["CASE-INC-001"]["external_case_id"] == "case-12345"
