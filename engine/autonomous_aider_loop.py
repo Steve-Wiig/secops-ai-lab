@@ -3,8 +3,10 @@
 ENTERPRISE AUTONOMOUS AIDER LOOP (v5 - Auto-Squash)
 Features: Targeted Judge + Built-in Git Auto-Squash to prevent history spam.
 """
-import subprocess, re, json, time, hashlib
+import subprocess, re, json, time, hashlib, logging
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 BACKLOG = Path("AUTO_BACKLOG.md")
 STATE_FILE = Path("engine/agent_state.json")
@@ -86,7 +88,14 @@ def main():
         tasks_run += 1
         
         subprocess.run(["git", "add", "-A"])
-        subprocess.run(["git", "commit", "-n", "-m", f"snapshot: {task['title']}"], capture_output=True)
+        snapshot_result = subprocess.run(["git", "commit", "-m", f"snapshot: {task['title']}"], capture_output=True)
+        if snapshot_result.returncode != 0:
+            logger.error(f"Snapshot commit failed for task {task['title']} — quality gate may have blocked it. Skipping task.")
+            state["attempted_tasks"][task["hash"]] = {"title": task["title"], "time": time.time()}
+            state["consecutive_failures"] += 1
+            save_state(state)
+            time.sleep(5)
+            continue
         
         tb = get_pytest_context(task["files"])
         aider_ok, _ = run_aider(task, tb)
@@ -96,7 +105,15 @@ def main():
             if tests_pass:
                 print("✅ FIX VERIFIED! Committing...")
                 subprocess.run(["git", "add", "-A"])
-                subprocess.run(["git", "commit", "-n", "-m", f"fix(autonomous): {task['title']}"])
+                fix_result = subprocess.run(["git", "commit", "-m", f"fix(autonomous): {task['title']}"], capture_output=True)
+                if fix_result.returncode != 0:
+                    logger.error(f"Fix commit BLOCKED by quality gate for task {task['title']} — commit failed, rolling back and skipping task.")
+                    subprocess.run(["git", "reset", "--hard", "HEAD"])
+                    state["attempted_tasks"][task["hash"]] = {"title": task["title"], "time": time.time()}
+                    state["consecutive_failures"] += 1
+                    save_state(state)
+                    time.sleep(5)
+                    continue
                 content = BACKLOG.read_text()
                 BACKLOG.write_text(content.replace(task["raw_match"], task["raw_match"].replace("- [ ]", "- [x]", 1), 1))
                 state["tasks_completed"] += 1
@@ -114,9 +131,15 @@ def main():
     # 🗜️ V5 FEATURE: AUTO-SQUASH
     if state["tasks_completed"] > 0:
         print(f"\n🗜️ SQUASHING: Compressing {state['tasks_completed']} fixes into a single clean commit...")
-        subprocess.run(["git", "reset", "--soft", session_start])
-        subprocess.run(["git", "add", "-A"])
-        subprocess.run(["git", "commit", "-n", "-m", f"feat(autonomous): batch resolved {state['tasks_completed']} tasks"])
+        squash_gate = subprocess.run(["python3", "tools/quality_gate.py"], capture_output=True)
+        if squash_gate.returncode != 0:
+            logger.error("Squash skipped: quality gate would block the batch commit — preserving individual task commits.")
+        else:
+            subprocess.run(["git", "reset", "--soft", session_start])
+            subprocess.run(["git", "add", "-A"])
+            squash_result = subprocess.run(["git", "commit", "-m", f"feat(autonomous): batch resolved {state['tasks_completed']} tasks"], capture_output=True)
+            if squash_result.returncode != 0:
+                logger.error(f"Squash commit BLOCKED by quality gate — batch commit failed.")
         
     print(f"\n🏁 Run complete. Tasks completed: {state['tasks_completed']}")
     save_state(state)

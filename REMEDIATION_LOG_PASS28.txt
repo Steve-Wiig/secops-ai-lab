@@ -1,0 +1,166 @@
+================================================================================
+REMEDIATION_LOG_PASS28
+================================================================================
+Target: engine/autonomous_aider_loop.py
+Defect: Pre-commit gate bypass via `git commit -n` (--no-verify) in autonomous
+        agent loop. Commits skipped tools/quality_gate.py entirely.
+Severity: CRITICAL
+================================================================================
+
+------------------------------------------------------------
+STEP 1 — FINDINGS (read lines 85-140 before editing)
+------------------------------------------------------------
+
+(a) Exact commit invocations and arguments (all three used -n/--no-verify):
+
+  Line 89 (snapshot commit, pre-aider):
+    subprocess.run(["git", "commit", "-n", "-m", f"snapshot: {task['title']}"], capture_output=True)
+
+  Line 99 (fix commit, post-verify_fix):
+    subprocess.run(["git", "commit", "-n", "-m", f"fix(autonomous): {task['title']}"])
+
+  Line 119 (squash commit, end-of-run batch):
+    subprocess.run(["git", "commit", "-n", "-m", f"feat(autonomous): batch resolved {state['tasks_completed']} tasks"])
+
+(b) Return code checking: NONE. All three subprocess.run() calls were made without
+    check=True and without inspecting the returncode attribute. Commit failures were
+    silently ignored — execution continued as if the commit had succeeded.
+
+(c) What happens on commit failure today: Since -n skips pre-commit hooks, commits
+    essentially never fail due to quality-gate rejection. If git commit fails for any
+    other reason, the code does not detect it. On the fix path (line 99), a silent
+    commit failure would still lead to state["tasks_completed"] being incremented
+    (line 102), falsely recording success. The rollback path (git reset --hard HEAD~1)
+    at line 108 triggers only when aider_ok is False or verify_fix returns False —
+    NOT when the commit itself fails.
+
+(d) Rollback path: subprocess.run(["git", "reset", "--hard", "HEAD~1"]) at line 108.
+    Triggers when the fix fails (aider_ok=False or tests_pass=False), unconditionally
+    resetting to HEAD~1. This rollback does NOT fire on commit failure.
+
+------------------------------------------------------------
+STEP 2 — BYPASS REMOVED
+------------------------------------------------------------
+
+Deleted the `-n` / `--no-verify` argument from all three git commit invocations.
+No alternative bypass added. `--no-verify` does not appear anywhere else in the
+file.
+
+------------------------------------------------------------
+STEP 3 — COMMIT FAILURE HANDLING
+------------------------------------------------------------
+
+Added `import logging` and `logger = logging.getLogger(__name__)` after the last
+top-level import (line 6-9).
+
+For each commit invocation, the return code is now explicitly checked:
+
+1. Snapshot commit (line 91): On non-zero return code, logs error, marks the task
+   as attempted, increments consecutive_failures, saves state, sleeps 5s, and
+   continues to the next task.
+
+2. Fix commit (line 108): On non-zero return code (quality gate blocked the commit),
+   logs error with "BLOCKED by quality gate" message, performs git reset --hard HEAD~1
+   rollback, marks the task as attempted, increments consecutive_failures, saves state,
+   sleeps 5s, and continues to the next task. Does NOT increment tasks_completed.
+   Does NOT mark the task as completed in the backlog.
+
+3. Squash commit (line 136): On non-zero return code, logs error with "BLOCKED by
+   quality gate" message. Continues to end of run.
+
+------------------------------------------------------------
+STEP 4 — VALIDATION OUTPUT
+------------------------------------------------------------
+
+python -m py_compile engine/autonomous_aider_loop.py  → exit 0  [PASS]
+
+python -c "import ast; ast.parse(open('engine/autonomous_aider_loop.py').read())" → no raise  [PASS]
+
+grep for "no-verify" in engine/autonomous_aider_loop.py → No matches found  [PASS]
+
+grep for "git commit" with "-n" in engine/autonomous_aider_loop.py → No matches found  [PASS]
+
+------------------------------------------------------------
+EXACT DIFF (unified)
+------------------------------------------------------------
+
+--- engine/autonomous_aider_loop.py.bak
++++ engine/autonomous_aider_loop.py
+@@ -3,8 +3,10 @@ ENTERPRISE AUTONOMOUS AIDER LOOP (v5 - Auto-Squash)
+  Features: Targeted Judge + Built-in Git Auto-Squash to prevent history spam.
+  """
+-import subprocess, re, json, time, hashlib
++import subprocess, re, json, time, hashlib, logging
+ from pathlib import Path
++
++logger = logging.getLogger(__name__)
+ 
+ BACKLOG = Path("AUTO_BACKLOG.md")
+ STATE_FILE = Path("engine/agent_state.json")
+@@ -86,7 +88,14 @@
+         tasks_run += 1
+         
+         subprocess.run(["git", "add", "-A"])
+-        subprocess.run(["git", "commit", "-n", "-m", f"snapshot: {task['title']}"], capture_output=True)
++        snapshot_result = subprocess.run(["git", "commit", "-m", f"snapshot: {task['title']}"], capture_output=True)
++        if snapshot_result.returncode != 0:
++            logger.error(f"Snapshot commit failed for task {task['title']} — quality gate may have blocked it. Skipping task.")
++            state["attempted_tasks"][task["hash"]] = {"title": task["title"], "time": time.time()}
++            state["consecutive_failures"] += 1
++            save_state(state)
++            time.sleep(5)
++            continue
+         
+         tb = get_pytest_context(task["files"])
+         aider_ok, _ = run_aider(task, tb)
+@@ -96,7 +105,15 @@
+             if tests_pass:
+                 print("✅ FIX VERIFIED! Committing...")
+                 subprocess.run(["git", "add", "-A"])
+-                subprocess.run(["git", "commit", "-n", "-m", f"fix(autonomous): {task['title']}"])
++                fix_result = subprocess.run(["git", "commit", "-m", f"fix(autonomous): {task['title']}"], capture_output=True)
++                if fix_result.returncode != 0:
++                    logger.error(f"Fix commit BLOCKED by quality gate for task {task['title']} — commit failed, rolling back and skipping task.")
++                    subprocess.run(["git", "reset", "--hard", "HEAD~1"])
++                    state["attempted_tasks"][task["hash"]] = {"title": task["title"], "time": time.time()}
++                    state["consecutive_failures"] += 1
++                    save_state(state)
++                    time.sleep(5)
++                    continue
+                 content = BACKLOG.read_text()
+                 BACKLOG.write_text(content.replace(task["raw_match"], task["raw_match"].replace("- [ ]", "- [x]", 1), 1))
+                 state["tasks_completed"] += 1
+@@ -116,7 +133,9 @@
+         print(f"\n🗜️ SQUASHING: Compressing {state['tasks_completed']} fixes into a single clean commit...")
+         subprocess.run(["git", "reset", "--soft", session_start])
+         subprocess.run(["git", "add", "-A"])
+-        subprocess.run(["git", "commit", "-n", "-m", f"feat(autonomous): batch resolved {state['tasks_completed']} tasks"])
++        squash_result = subprocess.run(["git", "commit", "-m", f"feat(autonomous): batch resolved {state['tasks_completed']} tasks"], capture_output=True)
++        if squash_result.returncode != 0:
++            logger.error(f"Squash commit BLOCKED by quality gate — batch commit failed.")
+         
+     print(f"\n🏁 Run complete. Tasks completed: {state['tasks_completed']}")
+     save_state(state)
+
+------------------------------------------------------------
+BACKUP
+------------------------------------------------------------
+
+Original file backed up to: engine/autonomous_aider_loop.py.bak
+
+------------------------------------------------------------
+BEHAVIORAL CHANGE STATEMENT
+------------------------------------------------------------
+
+Agent commits will now be subject to the pre-commit quality gate. Fixes that violate
+the gate will be BLOCKED and discarded instead of committed. This is the intended
+outcome, but it means the autonomous loop will land FEWER commits than before. Any
+commit that fails the pre-commit hook is treated as a task failure: the change is
+rolled back (git reset --hard HEAD~1), the task is marked as attempted/failed,
+consecutive_failures is incremented, and the loop proceeds to the next task.
+
+Runtime verification is DEFERRED to the Linux VM.
+
+================================================================================
+END OF REMEDIATION_LOG_PASS28
+================================================================================

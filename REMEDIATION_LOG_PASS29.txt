@@ -1,0 +1,99 @@
+REMEDIATION_LOG_PASS29
+=====================
+Target: engine/autonomous_aider_loop.py
+Backup: engine/autonomous_aider_loop.py.bak2 (created before edits; existing .bak not touched)
+Scope: engine/autonomous_aider_loop.py ONLY. No commits, no pushes.
+
+------------------------------------------------------------
+STEP 1 — CONFIRMED CONTROL FLOW (lines 85-140, original file)
+------------------------------------------------------------
+- Line ~91:  `git commit -m "snapshot: ..."` creates the snapshot commit; HEAD becomes the snapshot.
+- Line ~92:  if snapshot_result.returncode != 0 -> log + continue (SKIP/CONTINUE branch). The snapshot commit is confirmed successful (returncode 0) before the code proceeds to `run_aider` at line ~101; on failure the task is skipped and no snapshot exists.
+- Line ~108: fix commit attempted after aider edits (`git commit -m "fix(autonomous): ..."`).
+- Line ~111: reset on fix-commit FAILURE (DEFECT 1 — fixed, see below).
+- Line ~125: reset on verify/aider FAILURE. No fix commit was attempted; HEAD is still the snapshot, so `HEAD~1` correctly undoes the snapshot. LEFT UNCHANGED (see guardrail statement below).
+- Line ~134: `git reset --soft session_start` un-commits the session's N commits into the index.
+- Line ~136 (orig): squash commit attempted.
+- Line ~137 (orig): failure branch if squash commit blocked (DEFECT 2 — pre-flight added, see below).
+
+------------------------------------------------------------
+DEFECT 1 — FIXED (line ~111)
+------------------------------------------------------------
+Root cause: when the pre-commit/quality gate blocks the fix commit, no commit is created, so HEAD still points at the snapshot. `git reset --hard HEAD~1` therefore moves HEAD to the commit BEFORE the snapshot, destroying the snapshot and everything it captured.
+Fix: single invocation changed from `git reset --hard HEAD~1` to `git reset --hard HEAD`. This discards the failed working-tree edits while leaving HEAD (the snapshot) intact.
+
+DIFF 1:
+                   logger.error(f"Fix commit BLOCKED by quality gate for task {task['title']} — commit failed, rolling back and skipping task.")
+-                  subprocess.run(["git", "reset", "--hard", "HEAD~1"])
++                  subprocess.run(["git", "reset", "--hard", "HEAD"])
+
+------------------------------------------------------------
+DEFECT 2 — FIXED (lines ~134-138)
+------------------------------------------------------------
+Root cause: `git reset --soft session_start` un-committed the session's N commits into the index BEFORE the squash commit was attempted. If the gate then blocked the squash commit, the N commits were gone from history and the work sat staged; tasks_completed still reported N successes, and any later `reset --hard` wiped the batch.
+Fix: added a PRE-FLIGHT quality-gate check before the soft reset, using the same invocation as verify_fix (`subprocess.run(["python3", "tools/quality_gate.py"], capture_output=True)`). If returncode != 0:
+  - log that squashing was skipped because the gate would block it, and that the individual commits are being PRESERVED
+  - do NOT perform the soft reset, do NOT attempt the squash commit
+  - leave the N individual commits intact and exit the squash block
+Only if the pre-flight gate passes do the soft reset and squash commit proceed. The existing post-commit returncode check is retained as a second line of defence.
+
+DIFF 2:
+     if state["tasks_completed"] > 0:
+         print(f"\n🗜️ SQUASHING: Compressing {state['tasks_completed']} fixes into a single clean commit...")
++        squash_gate = subprocess.run(["python3", "tools/quality_gate.py"], capture_output=True)
++        if squash_gate.returncode != 0:
++            logger.error("Squash skipped: quality gate would block the batch commit — preserving individual task commits.")
++        else:
+             subprocess.run(["git", "reset", "--soft", session_start])
+             subprocess.run(["git", "add", "-A"])
+             squash_result = subprocess.run(["git", "commit", "-m", f"feat(autonomous): batch resolved {state['tasks_completed']} tasks"], capture_output=True)
+             if squash_result.returncode != 0:
+                 logger.error(f"Squash commit BLOCKED by quality gate — batch commit failed.")
+
+------------------------------------------------------------
+LINE ~125 — LEFT UNCHANGED (explicit statement)
+------------------------------------------------------------
+`subprocess.run(["git", "reset", "--hard", "HEAD~1"])` at line ~125 was NOT changed.
+Reason: this path runs only when the fix was not committed (aider failed or verification failed). No fix commit exists, so HEAD still points at the snapshot commit created at line ~91. `HEAD~1` therefore correctly undoes just the snapshot, reverting the task's changes while preserving all earlier history. Changing it to `HEAD` would leave a snapshot commit in place for a failed task, which is the wrong semantics for this branch. This branch also must not be conflated with Defect 1, where the failed fix commit means HEAD is already at the snapshot and HEAD~1 would reach one commit too far.
+
+------------------------------------------------------------
+STEP 2 — VALIDATION RESULTS
+------------------------------------------------------------
+1. python -m py_compile engine/autonomous_aider_loop.py -> exit 0 (PY_COMPILE_OK)
+2. python -c "import ast; ast.parse(open('engine/autonomous_aider_loop.py', encoding='utf-8').read())" -> no raise (AST_PARSE_OK)
+3. Raw Select-String output (pattern: reset --hard|reset --soft|quality_gate, Context 1,1):
+
+engine\autonomous_aider_loop.py:63:
+> engine\autonomous_aider_loop.py:64:    qg = subprocess.run(["python3", "tools/quality_gate.py"], capture_output=True)
+  engine\autonomous_aider_loop.py:65:    if qg.returncode != 0: return False, "Quality Gate Failed"
+
+engine\autonomous_aider_loop.py:133:        print(f"\n... SQUASHING: Compressing ... single clean commit...")
+> engine\autonomous_aider_loop.py:134:        squash_gate = subprocess.run(["python3", "tools/quality_gate.py"],
+capture_output=True)
+  engine\autonomous_aider_loop.py:135:        if squash_gate.returncode != 0:
+
+engine\autonomous_aider_loop.py:110:                    logger.error(f"Fix commit BLOCKED by quality gate for task ... commit failed, rolling back and skipping task.")
+> engine\autonomous_aider_loop.py:111:                    subprocess.run(["git", "reset", "--hard", "HEAD"])
+  engine\autonomous_aider_loop.py:112:                    state["attempted_tasks"][task["hash"]] = ...
+
+engine\autonomous_aider_loop.py:124:        print(f"❌ Fix failed. Reverting...")
+> engine\autonomous_aider_loop.py:125:        subprocess.run(["git", "reset", "--hard", "HEAD~1"])
+  engine\autonomous_aider_loop.py:126:                    state["attempted_tasks"][task["hash"]] = ...
+
+engine\autonomous_aider_loop.py:137:        else:
+> engine\autonomous_aider_loop.py:138:            subprocess.run(["git", "reset", "--soft", session_start])
+  engine\autonomous_aider_loop.py:139:            subprocess.run(["git", "add", "-A"])
+
+Every reset invocation is now matched to its branch:
+- line 111: reset --hard HEAD (Defect 1 fix — discards failed edits, keeps snapshot HEAD)
+- line 125: reset --hard HEAD~1 (UNCHANGED — undoes snapshot on failed/skipped task)
+- line 138: reset --soft session_start (guarded by pre-flight quality gate at line 134)
+
+------------------------------------------------------------
+GUARDRAILS COMPLIANCE
+------------------------------------------------------------
+- Backup at engine/autonomous_aider_loop.py.bak2; existing .bak not overwritten.
+- Only engine/autonomous_aider_loop.py edited.
+- Line ~125, counters, task marking, verify_fix, and the aider invocation are unchanged.
+- "no tests ran -> return True" behaviour at line ~69 untouched (out of scope).
+- No commit or push performed; restored files left pending review in the working tree.
