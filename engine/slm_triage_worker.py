@@ -128,6 +128,12 @@ def _start_lease_heartbeat(
                 job_id,
                 exc,
             )
+        finally:
+            if manager is not None:
+                try:
+                    manager.conn.close()
+                except Exception as e:
+                    logger.warning("suppressed exception: %s", e)
 
     thread = threading.Thread(
         target=heartbeat_loop,
@@ -179,6 +185,10 @@ def run_worker(config: WorkerConfig) -> None:
     telemetry.log_mandatory_event("slm_worker_started", {"incident_id": "slm_worker_main", "status": "started"})
     conn = get_db(config.db)
     queue_manager = TriageQueueManager(db_path=config.db, lease_interval=config.lease, max_attempts=config.max_retries)
+    # Close the connection opened by TriageQueueManager.__init__ (it is
+    # immediately replaced by the shared connection from get_db()). Failing
+    # to close it leaks a SQLite file descriptor for the lifetime of the worker.
+    queue_manager.conn.close()
     # Share the connection to ensure we're using the same DB instance
     queue_manager.conn = conn
     queue_manager.cursor = conn.cursor()
@@ -187,150 +197,158 @@ def run_worker(config: WorkerConfig) -> None:
     router = get_default_router()
     inference_service = InferenceService(router, hard_timeout_s=30.0)
 
-    while True:
-        emit_heartbeat(conn, status="idle")
-        reap_stale(conn, queue_manager)
-        job_id = queue_manager.claim_job(
-            worker_id="slm_triage_worker"
-        )
-
-        if job_id is None:
-            time.sleep(empty_queue_backoff)  # noqa: empty-queue-backoff
-            empty_queue_backoff = min(empty_queue_backoff * 2, MAX_BACKOFF)
-            continue
-
-        empty_queue_backoff = 1
-        emit_heartbeat(conn, status="active")
-
-        row = conn.execute(
-            "SELECT id, payload_ref FROM triage_queue WHERE id = ?",
-            (job_id,),
-        ).fetchone()
-
-        if not row:
-            raise RuntimeError(
-                f"Queue manager claimed job {job_id} but it could not be reloaded."
+    try:
+        while True:
+            emit_heartbeat(conn, status="idle")
+            reap_stale(conn, queue_manager)
+            job_id = queue_manager.claim_job(
+                worker_id="slm_triage_worker"
             )
-            time.sleep(empty_queue_backoff)  # noqa: intentional-sleep
-            empty_queue_backoff = min(empty_queue_backoff * 2, MAX_BACKOFF)
-            continue
 
-        empty_queue_backoff = 1
-        emit_heartbeat(conn, status="active")
-        job_id, payload = row['id'], row['payload_ref']
-
-        try:
-
-            # P1-2: Validate canonical EventEnvelope at SOC boundary
-            from engine.canonical_envelope import EventEnvelope
-            try:
-                raw_dict = json.loads(payload) if isinstance(payload, str) else payload
-                event_envelope = EventEnvelope(**raw_dict)
-                payload_dict = getattr(event_envelope, 'payload', raw_dict)
-                true_event_id = str(getattr(event_envelope, 'event_id', str(job_id)))
-            except Exception as env_err:
-                logger.error(f"Invalid EventEnvelope for job {job_id}: {env_err}")
-                transition_queue_state(conn, job_id, "failed", "INVALID_ENVELOPE")
+            if job_id is None:
+                time.sleep(empty_queue_backoff)  # noqa: empty-queue-backoff
+                empty_queue_backoff = min(empty_queue_backoff * 2, MAX_BACKOFF)
                 continue
 
+            empty_queue_backoff = 1
+            emit_heartbeat(conn, status="active")
 
-            # P0: Prompt Injection Defense
-            if scan_for_injection(payload):
-                logger.warning(f"Potential prompt injection detected in job {job_id}. Forcing REVIEW.")
-                forced_verdict = {"recommendation_id": f"REC-{job_id}-INJECTION", "decision_id": f"DEC-{job_id}-INJECTION", "outcome": "REVIEW", "reason": "Prompt injection pattern detected"}
+            row = conn.execute(
+                "SELECT id, payload_ref FROM triage_queue WHERE id = ?",
+                (job_id,),
+            ).fetchone()
+
+            if not row:
+                raise RuntimeError(
+                    f"Queue manager claimed job {job_id} but it could not be reloaded."
+                )
+                time.sleep(empty_queue_backoff)  # noqa: intentional-sleep
+                empty_queue_backoff = min(empty_queue_backoff * 2, MAX_BACKOFF)
+                continue
+
+            empty_queue_backoff = 1
+            emit_heartbeat(conn, status="active")
+            job_id, payload = row['id'], row['payload_ref']
+
+            try:
+
+                # P1-2: Validate canonical EventEnvelope at SOC boundary
+                from engine.canonical_envelope import EventEnvelope
+                try:
+                    raw_dict = json.loads(payload) if isinstance(payload, str) else payload
+                    event_envelope = EventEnvelope(**raw_dict)
+                    payload_dict = getattr(event_envelope, 'payload', raw_dict)
+                    true_event_id = str(getattr(event_envelope, 'event_id', str(job_id)))
+                except Exception as env_err:
+                    logger.error(f"Invalid EventEnvelope for job {job_id}: {env_err}")
+                    transition_queue_state(conn, job_id, "failed", "INVALID_ENVELOPE")
+                    conn.commit()
+                    continue
+
+
+                # P0: Prompt Injection Defense
+                # scan_for_injection expects a string; payload may arrive from the
+                # queue either as a raw JSON string or already-parsed dict. Always
+                # pass a serialized string so a dict payload cannot raise TypeError.
+                payload_for_scan = payload if isinstance(payload, str) else json.dumps(payload_dict, sort_keys=True)
+                if scan_for_injection(payload_for_scan):
+                    logger.warning(f"Potential prompt injection detected in job {job_id}. Forcing REVIEW.")
+                    forced_verdict = {"recommendation_id": f"REC-{job_id}-INJECTION", "decision_id": f"DEC-{job_id}-INJECTION", "outcome": "REVIEW", "reason": "Prompt injection pattern detected"}
+                    conn.execute("INSERT INTO verdicts (job_id, result, processed_at) VALUES (?, ?, ?)",
+                        (job_id, json.dumps(forced_verdict), datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')))
+                    transition_queue_state(conn, job_id, "completed")
+                    conn.commit()
+                    continue
+
+                # P0: Structured Prompt Fencing (Trust Boundary Enforcement)
+                fenced_prompt = enforce_trust_boundary(payload_dict, event_envelope.trust_labels)
+                lease_stop, lease_thread, lease_failure = _start_lease_heartbeat(
+                    config.db,
+                    job_id,
+                    config.lease,
+                )
+                try:
+                    inference_result = inference_service.generate(
+                        prompt=fenced_prompt,
+                        role="triage",
+                        scope="soc",
+                    )
+                finally:
+                    lease_stop.set()
+                    lease_thread.join(timeout=2.0)
+
+                if lease_failure:
+                    raise RuntimeError(
+                        f"Lease heartbeat failed during inference for job {job_id}: "
+                        f"{lease_failure[0]}"
+                    )
+
+                raw_output = inference_result.raw_output
+                raw_output_hash = hashlib.sha256(raw_output.encode('utf-8')).hexdigest()
+                cleaned_output = re.sub(r'^```json\s*', '', raw_output.strip(), flags=re.MULTILINE)
+                cleaned_output = re.sub(r'\s*```\s*$', '', cleaned_output, flags=re.MULTILINE)
+
+                try:
+                    raw_rec = SLMRawRecommendation.model_validate_json(cleaned_output)
+                except Exception as e:
+                    logger.error(f"Contract violation for job {job_id}. Hash: {raw_output_hash}. Details: {e}")
+                    transition_queue_state(conn, job_id, "failed", "CONTRACT_VIOLATION")
+                    conn.commit()
+                    continue
+
+                recommendation_id = f"REC-{job_id}-{inference_result.provider_id}-{raw_output_hash[:8]}"
+                recommendation_envelope = RecommendationEnvelope(
+                    recommendation_id=recommendation_id, event_id=true_event_id, envelope_schema_version="1.0",
+                    recommendation_schema_version=EXPECTED_SCHEMA_VERSION, model_id=inference_result.model_id,
+                    model_version=inference_result.model_version, raw_output_hash=raw_output_hash, recommendation=raw_rec
+                )
+
+                # P0-3: Model output cannot authorize itself. Route through deterministic policy.
+                # Trust provenance comes ONLY from the canonical runtime EventEnvelope.
+                authoritative_trusted_source = (
+                    event_envelope.trust_labels.provenance_verified
+                    and event_envelope.trust_labels.sanitized
+                    and not event_envelope.trust_labels.untrusted_content
+                )
+
+                policy_rec = PolicyRecommendationEnvelope(
+                    recommended_action=raw_rec.recommended_action.value,
+                    severity=raw_rec.severity.value,
+                    requires_human_review=raw_rec.requires_human_review,
+                    event_id=true_event_id,
+                )
+                decision_outcome = evaluate_deterministic_policy(
+                    policy_rec,
+                    authoritative_trusted_source=authoritative_trusted_source,
+                )
+                decision_id = f"DEC-{job_id}-{int(time.time())}"
+
                 conn.execute("INSERT INTO verdicts (job_id, result, processed_at) VALUES (?, ?, ?)",
-                    (job_id, json.dumps(forced_verdict), datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')))
+                    (job_id, json.dumps({"recommendation_id": recommendation_id, "decision_id": decision_id, "outcome": decision_outcome.model_dump() if hasattr(decision_outcome, "model_dump") else decision_outcome, "envelope": recommendation_envelope.model_dump(mode='json')}), datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')))
                 transition_queue_state(conn, job_id, "completed")
                 conn.commit()
-                continue
 
-            # P0: Structured Prompt Fencing (Trust Boundary Enforcement)
-            fenced_prompt = enforce_trust_boundary(payload_dict, event_envelope.trust_labels)
-            lease_stop, lease_thread, lease_failure = _start_lease_heartbeat(
-                config.db,
-                job_id,
-                config.lease,
-            )
-            try:
-                inference_result = inference_service.generate(
-                    prompt=fenced_prompt,
-                    role="triage",
-                    scope="soc",
-                )
-            finally:
-                lease_stop.set()
-                lease_thread.join(timeout=2.0)
-
-            if lease_failure:
-                raise RuntimeError(
-                    f"Lease heartbeat failed during inference for job {job_id}: "
-                    f"{lease_failure[0]}"
-                )
-
-            raw_output = inference_result.raw_output
-            raw_output_hash = hashlib.sha256(raw_output.encode('utf-8')).hexdigest()
-            cleaned_output = re.sub(r'^```json\s*', '', raw_output.strip(), flags=re.MULTILINE)
-            cleaned_output = re.sub(r'\s*```\s*$', '', cleaned_output, flags=re.MULTILINE)
-
-            try:
-                raw_rec = SLMRawRecommendation.model_validate_json(cleaned_output)
+            except StateTransitionViolation as e:
+                logger.error(f"Queue transition violation for job {job_id}: {e}")
+                conn.rollback()
+            except RuntimeError as e:
+                logger.error(f"All local models failed for job {job_id}: {e}")
+                try:
+                    transition_queue_state(conn, job_id, "failed", "LOCAL_MODEL_UNAVAILABLE")
+                    conn.commit()
+                except StateTransitionViolation as se:
+                    logger.error(f"Cannot fail job {job_id}: {se}")
+                    conn.rollback()
             except Exception as e:
-                logger.error(f"Contract violation for job {job_id}. Hash: {raw_output_hash}. Details: {e}")
-                transition_queue_state(conn, job_id, "failed", "CONTRACT_VIOLATION")
-                conn.commit()
-                continue
-
-            recommendation_id = f"REC-{job_id}-{inference_result.provider_id}-{raw_output_hash[:8]}"
-            recommendation_envelope = RecommendationEnvelope(
-                recommendation_id=recommendation_id, event_id=true_event_id, envelope_schema_version="1.0",
-                recommendation_schema_version=EXPECTED_SCHEMA_VERSION, model_id=inference_result.model_id,
-                model_version=inference_result.model_version, raw_output_hash=raw_output_hash, recommendation=raw_rec
-            )
-
-            # P0-3: Model output cannot authorize itself. Route through deterministic policy.
-            # Trust provenance comes ONLY from the canonical runtime EventEnvelope.
-            authoritative_trusted_source = (
-                event_envelope.trust_labels.provenance_verified
-                and event_envelope.trust_labels.sanitized
-                and not event_envelope.trust_labels.untrusted_content
-            )
-
-            policy_rec = PolicyRecommendationEnvelope(
-                recommended_action=raw_rec.recommended_action.value,
-                severity=raw_rec.severity.value,
-                requires_human_review=raw_rec.requires_human_review,
-                event_id=true_event_id,
-            )
-            decision_outcome = evaluate_deterministic_policy(
-                policy_rec,
-                authoritative_trusted_source=authoritative_trusted_source,
-            )
-            decision_id = f"DEC-{job_id}-{int(time.time())}"
-
-            conn.execute("INSERT INTO verdicts (job_id, result, processed_at) VALUES (?, ?, ?)",
-                (job_id, json.dumps({"recommendation_id": recommendation_id, "decision_id": decision_id, "outcome": decision_outcome.model_dump() if hasattr(decision_outcome, "model_dump") else decision_outcome, "envelope": recommendation_envelope.model_dump(mode='json')}), datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')))
-            transition_queue_state(conn, job_id, "completed")
-            conn.commit()
-
-        except StateTransitionViolation as e:
-            logger.error(f"Queue transition violation for job {job_id}: {e}")
-            conn.rollback()
-        except RuntimeError as e:
-            logger.error(f"All local models failed for job {job_id}: {e}")
-            try:
-                transition_queue_state(conn, job_id, "failed", "LOCAL_MODEL_UNAVAILABLE")
-                conn.commit()
-            except StateTransitionViolation as se:
-                logger.error(f"Cannot fail job {job_id}: {se}")
-                conn.rollback()
-        except Exception as e:
-            logger.error(f"Non-retryable error processing job {job_id}: {e}")
-            try:
-                transition_queue_state(conn, job_id, "failed", str(e))
-                conn.commit()
-            except StateTransitionViolation as se:
-                logger.error(f"Cannot fail job {job_id}: {se}")
-                conn.rollback()
+                logger.error(f"Non-retryable error processing job {job_id}: {e}")
+                try:
+                    transition_queue_state(conn, job_id, "failed", str(e))
+                    conn.commit()
+                except StateTransitionViolation as se:
+                    logger.error(f"Cannot fail job {job_id}: {se}")
+                    conn.rollback()
+    finally:
+        conn.close()
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

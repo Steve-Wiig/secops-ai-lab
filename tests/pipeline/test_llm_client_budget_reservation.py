@@ -1,7 +1,7 @@
 from pathlib import Path
 
 
-SOURCE = Path("overnight/llm_client.py").read_text()
+SOURCE = Path("overnight/llm_client.py").read_text(encoding="utf-8")
 
 
 def test_budget_allow_uses_atomic_reservation():

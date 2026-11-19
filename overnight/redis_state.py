@@ -76,10 +76,20 @@ class SwarmState:
         return False
 
     def pop_from_backlog(self) -> dict:
-        """Atomically pops the next fix from the backlog."""
+        """Atomically pops the next fix from the backlog.
+
+        Returns None if the backlog is empty or the popped item is not valid
+        JSON (a corrupted entry is skipped rather than crashing the consumer).
+        """
         if self.use_redis:
             item = self.r.lpop(f"{NAMESPACE}backlog")
-            return json.loads(item) if item else None
+            if item is None:
+                return None
+            try:
+                return json.loads(item)
+            except json.JSONDecodeError as e:
+                logger.warning("suppressed exception: %s", e)
+                return None
         else:
             with self._local_lock:
                 return self._local_backlog.pop(0) if self._local_backlog else None
@@ -91,21 +101,61 @@ class SwarmState:
             return len(self._local_backlog)
 
     # --- DISTRIBUTED LOCKS (Prevents Git & Quota collisions) ---
-    def acquire_lock(self, name: str, timeout: int = 15) -> bool:
-        """Acquires a distributed lock. Returns True if successful."""
-        if self.use_redis:
-            lock = self.r.lock(f"{NAMESPACE}lock:{name}", timeout=timeout)
-            return lock.acquire(blocking=True, blocking_timeout=2)
-        # Local fallback: use a reentrant lock so concurrent threads in the
-        # same process cannot both hold the same logical lock.
-        return self._local_lock.acquire(blocking=True, blocking_timeout=2)
+    def acquire_lock(self, name: str, timeout: int = 15):
+        """Acquires a distributed lock. Returns the lock object if acquired, else None.
 
-    def release_lock(self, name: str):
+        The caller must pass the returned object to release_lock() so the lock
+        is released conditionally (only if still held by this caller and not
+        expired). Never delete the raw Redis key directly, as that can remove a
+        lock held by another process after the TTL has expired.
+        """
+        lock_key = f"{NAMESPACE}lock:{name}"
         if self.use_redis:
-            self.r.delete(f"{NAMESPACE}lock:{name}")
-        else:
+            lock = self.r.lock(lock_key, timeout=timeout)
+            if lock.acquire(blocking=True, blocking_timeout=2):
+                return lock
+            return None
+        # Local fallback: a single reentrant lock serializes all logical locks
+        # within this process. Correct but conservative.
+        if self._local_lock.acquire(blocking=True, blocking_timeout=2):
+            return self._local_lock
+        return None
+
+    def release_lock(self, name: str, lock=None):
+        """Release a previously acquired lock.
+
+        Args:
+            name: Logical lock name (used for the Redis key and local fallback).
+            lock: The object returned by acquire_lock(). When provided, the
+                release is conditional (Redis Lua token check) so a lock that
+                has expired and been re-acquired by another process is never
+                deleted by this caller.
+
+        Raises:
+            RuntimeError: If called without a lock object on a Redis-backed
+                state. Refusing to delete the raw key prevents accidentally
+                removing a lock held by another process after TTL expiry.
+        """
+        if self.use_redis:
+            if lock is not None:
+                try:
+                    lock.release()
+                except Exception as e:  # noqa: BLE001 - best effort release
+                    logger.warning("suppressed exception: %s", e)
+            else:
+                # Refusing to delete the raw key: another process may have
+                # re-acquired the lock after this caller's TTL expired.
+                raise RuntimeError(
+                    f"release_lock('{name}') called without a lock object; "
+                    "refusing to delete the raw Redis key (could remove "
+                    "another process's lock). Pass the lock object returned "
+                    "by acquire_lock()."
+                )
+            return
+        # Local fallback
+        if lock is not None:
             try:
-                self._local_lock.release()
+                lock.release()
             except RuntimeError as e:
                 # Not held by this thread — best effort.
                 logger.warning("suppressed exception: %s", e)

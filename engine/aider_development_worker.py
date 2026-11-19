@@ -602,6 +602,8 @@ def run_aider_worker(
                 if "--yes" not in command and "--yes-all" not in command:
                     command.append("--yes")
 
+                process = None
+                reader = None
                 try:
                     # ROBUST STREAMING: Threaded read to prevent blocking on stdout, with hard timeout
                     sandbox_start = time.monotonic()
@@ -722,6 +724,33 @@ def run_aider_worker(
                         reason=f"Failed to launch Aider: {exc}",
                         model_name=model,
                     )
+                finally:
+                    # Ensure the Aider subprocess is never left running if an
+                    # unexpected exception escapes the streaming loop (resource leak).
+                    if process is not None:
+                        if process.poll() is None:
+                            try:
+                                process.terminate()
+                                process.wait(timeout=5)
+                            except subprocess.TimeoutExpired:
+                                try:
+                                    process.kill()
+                                    process.wait(timeout=5)
+                                except Exception as e:
+                                    logger.warning("suppressed exception: %s", e)
+                            except Exception as e:
+                                logger.warning("suppressed exception: %s", e)
+                        # Close the stdout pipe to avoid leaking the file descriptor.
+                        # Join the reader thread first so it is not mid-read
+                        # when the pipe is closed (avoids ValueError in the
+                        # daemon thread).
+                        if reader is not None:
+                            reader.join(timeout=2.0)
+                        try:
+                            if process.stdout is not None:
+                                process.stdout.close()
+                        except Exception as e:
+                            logger.warning("suppressed exception: %s", e)
 
 
             head_after = subprocess.run(

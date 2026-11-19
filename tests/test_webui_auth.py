@@ -13,6 +13,7 @@ import importlib
 import os
 
 os.environ["SOC_WEBUI_TOKEN"] = "testtoken-123"
+os.environ.setdefault("OPENROUTER_API_KEY", "test-key-12345")
 
 from fastapi.testclient import TestClient  # noqa: E402
 import tools.web_ui.server as server  # noqa: E402

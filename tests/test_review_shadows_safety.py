@@ -2,7 +2,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "tools" / "review_shadows.py").read_text()
+SOURCE = (ROOT / "tools" / "review_shadows.py").read_text(encoding="utf-8")
 
 
 def test_review_shadows_does_not_use_shell():
