@@ -263,7 +263,7 @@ def _cleanup_aider_artifacts(repo_root: Path) -> None:
             logger.warning("suppressed exception: %s", e)
 
 
-def _is_clean_worktree(repo_root: Path) -> bool:
+def _is_clean_worktree(repo_root: Path, cid: str | None = None) -> bool:
     """Require both tracked and untracked state to be clean."""
     result = subprocess.run(
         ["git", "status", "--porcelain", "--untracked-files=all"],
@@ -401,6 +401,18 @@ def run_aider_worker(
 
     # PHASE 1: SCOPED FIX MODE (relaxed from strict Scope Shrinker)
     # Allow focused, single-issue fixes while preventing massive rewrites.
+
+    if not prompt or not prompt.strip():
+        return AiderWorkerResult(
+            success=False,
+            changed_files=(),
+            diff="",
+            stdout="",
+            stderr="",
+            returncode=-1,
+            reason="Worker prompt is empty.",
+        )
+
     scope_shrinker_directive = (
         "\n\n[SYSTEM DIRECTIVE: FOCUSED FIX MODE]\n"
         "You must make ONLY the specific fix requested in the issue description below.\n"
@@ -413,27 +425,6 @@ def run_aider_worker(
         "----------------------------------------------------------------\n\n"
     )
     prompt = scope_shrinker_directive + prompt
-
-
-    if not prompt or not prompt.strip():
-        return AiderWorkerResult(
-            success=False,
-            changed_files=(),
-            diff="",
-            stdout="",
-            stderr="",
-            returncode=-1,
-            reason="Worker prompt is empty.",
-        )
-        return AiderWorkerResult(
-            success=False,
-            changed_files=(),
-            diff="",
-            stdout="",
-            stderr="",
-            returncode=-1,
-            reason="Worker prompt is empty.",
-        )
 
     if timeout <= 0:
         return AiderWorkerResult(
@@ -450,7 +441,7 @@ def run_aider_worker(
 
     # Safety invariant: the canonical developer checkout must start clean.
     # Aider itself never receives the canonical checkout as its cwd.
-    if not _is_clean_worktree(repo_root):
+    if not _is_clean_worktree(repo_root, cid):
         return AiderWorkerResult(
             success=False,
             changed_files=(),
@@ -612,7 +603,6 @@ def run_aider_worker(
                     command.append("--yes")
 
                 try:
-                    import sys
                     # ROBUST STREAMING: Threaded read to prevent blocking on stdout, with hard timeout
                     sandbox_start = time.monotonic()
                     process = subprocess.Popen(
@@ -626,7 +616,6 @@ def run_aider_worker(
 
                     import queue
                     import threading
-                    import time
 
                     output_queue = queue.Queue(maxsize=1000)
                     output_lines = []

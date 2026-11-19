@@ -43,7 +43,9 @@ def get_pytest_context(files):
         output = result.stdout + result.stderr
         if "FAILURES" in output: return output.split("FAILURES")[1][:2000]
         return output[:2000]
-    except: return "Could not capture live traceback."
+    except Exception as e:
+        logger.exception("pytest_context_failed")
+        return "Could not capture live traceback."
 
 def run_aider(task, traceback):
     prompt = f"Fix this bug.\nWARNING:\n{task['error']}\nTRACEBACK:\n{traceback}\nINSTRUCTIONS:\n1. Read traceback.\n2. Minimal surgical fix.\n3. Valid syntax."
@@ -53,7 +55,9 @@ def run_aider(task, traceback):
         if "429" in result.stderr or "rate limit" in result.stderr.lower():
             time.sleep(60); return False, "Rate Limited"
         return result.returncode == 0, result.stderr
-    except: return False, "Timeout"
+    except Exception as e:
+        logger.exception("aider_run_failed")
+        return False, "Timeout"
 
 def verify_fix(task):
     for f in task["files"]:
@@ -68,7 +72,9 @@ def verify_fix(task):
         pt = subprocess.run(["pytest"] + task["files"] + ["--timeout=10", "-q", "--tb=line"], capture_output=True, text=True, timeout=VERIFY_TIMEOUT)
         if "no tests ran" in pt.stdout.lower() or pt.returncode == 5: return True, "Syntax/QG Passed"
         return pt.returncode == 0, pt.stdout
-    except: return False, "Timeout"
+    except Exception as e:
+        logger.exception("verify_fix_failed")
+        return False, "Timeout"
 
 def main():
     print("🚀 Starting Enterprise Autonomous Aider Loop (v5 - Auto-Squash)...")

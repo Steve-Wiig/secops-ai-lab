@@ -142,7 +142,8 @@ def create_case(api_url: str, api_key: str, data: Dict[str, Any], draft: bool = 
         response.raise_for_status()
         return response.json().get("id", "UNKNOWN")
     except Exception as e:
-        raise RuntimeError("Library code called exit(1)")
+        logger.exception("so_cases_api_call_failed")
+        raise RuntimeError(f"SO Cases API call failed: {e}") from e
 
 def main():
     """Main entry point for SO Cases writeback."""
