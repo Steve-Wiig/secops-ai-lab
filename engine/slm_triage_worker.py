@@ -24,7 +24,7 @@ from engine.strict_queue_transitions import (
     StateTransitionViolation,
     transition_queue_state,
 )
-from engine.trust_boundary import fence_payload_for_llm, scan_for_injection
+from engine.trust_boundary import enforce_trust_boundary, scan_for_injection
 import threading
 from engine.audit_telemetry import AuditTelemetryWriter
 
@@ -245,7 +245,7 @@ def run_worker(config: WorkerConfig) -> None:
                 continue
 
             # P0: Structured Prompt Fencing (Trust Boundary Enforcement)
-            fenced_prompt = fence_payload_for_llm(payload_dict)
+            fenced_prompt = enforce_trust_boundary(payload_dict, event_envelope.trust_labels)
             lease_stop, lease_thread, lease_failure = _start_lease_heartbeat(
                 config.db,
                 job_id,
