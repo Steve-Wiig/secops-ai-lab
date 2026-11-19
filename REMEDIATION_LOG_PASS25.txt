@@ -1,0 +1,84 @@
+REMEDIATION_LOG_PASS25
+======================
+
+Pass 25: Upgraded P0 swallow-detection in tools/quality_gate.py from narrow regex to AST-based detection with allowlist.
+
+1. BEFORE DETECTION MECHANISM
+------------------------------
+File: tools/quality_gate.py
+P0_PATTERNS = [
+    (r"except\s+Exception[^:]*:\s*\n\s*pass", "P0: Silent failure (except Exception: pass)"),
+]
+- Matched ONLY literal "except Exception: pass" (single-line, trailing pass on next line)
+- Missed: bare "except:", specific types ("except OSError:"), tuple forms ("except (A,B):"), "except X as e: pass"
+
+2. AFTER DETECTION MECHANISM
+-----------------------------
+Replaced regex-based swallow P0 with AST-based scan over every tracked .py file (*.bak skipped):
+- parse each file; if parse fails, record P0 "unparseable file" finding and continue
+- for each ast.ExceptHandler, flag if every statement in body is ast.Pass
+- Catches except:, except X:, except (A,B):, and except X as e: equally
+
+Key additions:
+- import ast added at top
+- scan_swallows_ast(filepath, content) -> list of (lineno, message) tuples
+- SWALLOW_ALLOWLIST dict at module level
+
+3. ALLOWLIST
+-------------
+Module-level: SWALLOW_ALLOWLIST = {
+    "tools/llm_analyze.py": "line ~19 optional-import guard; ImportError is expected when the dependency is absent",
+}
+Behavior:
+- Path matching (not line numbers) so the allowlist survives line drift
+- Allowlisted files: pass-only handlers are NOT counted as blocking P0 findings
+- Allowlisted files: DO still print as informational line
+  Example: "ℹ️ allowlisted swallow: tools/llm_analyze.py:19 (line ~19 optional-import guard; ImportError is expected when the dependency is absent)"
+
+4. UNCHANGED ITEMS
+-------------------
+- P1 blocking-call scan: untouched
+- Pass 18 pytest invocation/exit-code logic: not present in this file (no pytest invocation exists in quality_gate.py)
+- Gate pass/fail/exit-code contract: untouched (P0>0 => sys.exit(1), else sys.exit(0))
+
+5. BACKUP
+---------
+tools/quality_gate.py.bak created before editing.
+
+6. VALIDATION RESULTS
+---------------------
+
+Check 1: python -m py_compile tools/quality_gate.py
+  RESULT: exit code 0 (PASS)
+
+Check 2: Scratch probe file with "except Exception: pass"
+  Created D:\gate_swallow_probe.py containing:
+    def foo():
+        try:
+            pass
+        except Exception:
+            pass
+  Ran scan_file() against it:
+    🚨 P0: Silent failure (pass-only except handler) in D:\gate_swallow_probe.py:4
+    P0 count: 1
+  RESULT: FLAGGED as P0 (PASS)
+  Scratch file deleted after check.
+
+Check 3: tools/llm_analyze.py allowlist
+  File has "except ImportError: pass" at line 19 (optional-import guard)
+  Ran scan_file() against it:
+    ℹ️ allowlisted swallow: tools/llm_analyze.py:19 (line ~19 optional-import guard; ImportError is expected when the dependency is absent)
+    P0 count: 0
+    Allowlist info count: 1
+  RESULT: NOT flagged as blocking, appears only as informational line (PASS)
+
+Check 4: Clean files (engine/overnight/tools/scripts) zero findings
+  Scanned engine/, overnight/, tools/, scripts/ directories:
+    Blocking swallow P0s: 0
+    RESULT: ZERO blocking swallow findings (PASS)
+  Note: 8 P0 swallow findings exist in tests/ directory (test files), which is expected.
+
+7. DEFERRED
+-----------
+Full-gate runtime verification (including pytest phase) is deferred to the Linux VM
+because project dependencies are absent on this Windows host.

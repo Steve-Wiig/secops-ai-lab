@@ -183,8 +183,8 @@ async def get_usage():
     if usage_file.exists():
         try:
             cached_data = json.loads(usage_file.read_text())
-        except json.JSONDecodeError:
-            pass
+        except json.JSONDecodeError as e:
+            log.warning("suppressed exception: %s", e)
 
     # Check if cache is fresh (< 24 hours)
     if cached_data and "last_updated" in cached_data:

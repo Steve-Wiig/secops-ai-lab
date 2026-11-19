@@ -3,19 +3,43 @@
 P0/P1 Quality Gate: Scans codebase for critical anti-patterns.
 SAFE REGEX: No re.DOTALL with .* to prevent ReDoS hangs.
 """
+import ast
 import os
 import re
 import sys
 
-# Safe, linear-time regex patterns
-P0_PATTERNS = [
-    (r"except\s+Exception[^:]*:\s*\n\s*pass", "P0: Silent failure (except Exception: pass)"),
-]
-
+# P1-only regex patterns (swallow detection moved to AST scan below)
 P1_PATTERNS = [
     (r"\b(requests\.get|requests\.post|urllib\.request\.urlopen)\s*\([^)]*\)", "P1: Network request - verify timeout is set"),
     (r"\b(sqlite3\.connect|time\.sleep)\b", "P1: Blocking call - ensure not in async route (use asyncio.to_thread)"),
 ]
+
+# Allowlist: file path (POSIX-style, relative to repo root) -> justification string.
+# Path matching (not line numbers) so the allowlist survives line drift.
+SWALLOW_ALLOWLIST = {
+    "tools/llm_analyze.py": "line ~19 optional-import guard; ImportError is expected when the dependency is absent",
+}
+
+
+def scan_swallows_ast(filepath, content):
+    """AST-based detection of pass-only except handlers.
+
+    Catches except:, except X:, except (A,B):, and except X as e: equally.
+    Returns list of (lineno, message) tuples.
+    """
+    findings = []
+    try:
+        tree = ast.parse(content, filename=filepath)
+    except SyntaxError as e:
+        findings.append((e.lineno or 0, f"🚨 P0: Unparseable file {filepath} ({e})"))
+        return findings
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ExceptHandler):
+            if all(isinstance(stmt, ast.Pass) for stmt in node.body):
+                findings.append((node.lineno,
+                                 f"🚨 P0: Silent failure (pass-only except handler) in {filepath}:{node.lineno}"))
+    return findings
 
 
 # Directories/files that are CLI scripts or tests — never async routes
@@ -46,11 +70,18 @@ def scan_file(filepath):
     try:
         with open(filepath, 'r', encoding='utf-8') as f:
             content = f.read()
-            
-        for pattern, msg in P0_PATTERNS:
-            if re.search(pattern, content, re.MULTILINE):
-                issues.append(f"🚨 {msg} in {filepath}")
-                
+
+        rel = os.path.relpath(filepath, '.').replace(os.sep, '/')
+        allowlisted = rel in SWALLOW_ALLOWLIST
+
+        # AST-based swallow detection (replaces narrow regex)
+        swallow_findings = scan_swallows_ast(filepath, content)
+        for lineno, msg in swallow_findings:
+            if allowlisted:
+                issues.append(f"ℹ️ allowlisted swallow: {rel}:{lineno} ({SWALLOW_ALLOWLIST[rel]})")
+            else:
+                issues.append(msg)
+
         file_is_async = is_async_context(filepath)
         for pattern, msg in P1_PATTERNS:
             # Only check blocking calls in async-capable files
@@ -68,7 +99,7 @@ def scan_file(filepath):
                         continue  # Intentional, skip
                     issues.append(f"⚠️ {msg} in {filepath}:{i}")
                     break  # One warning per file per pattern
-                
+
     except Exception as e:
         print(f"⚠️ Could not scan {filepath}: {e}")
     return issues

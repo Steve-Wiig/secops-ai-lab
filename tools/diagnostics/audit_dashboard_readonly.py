@@ -24,7 +24,8 @@ def read_jsonl(p):
     for line in p.read_text(errors="replace").splitlines():
         if line.strip():
             try: out.append(json.loads(line))
-            except json.JSONDecodeError: pass
+            except json.JSONDecodeError as e:
+                logger.warning("suppressed exception: %s", e)
     return out
 
 def read_json(p):

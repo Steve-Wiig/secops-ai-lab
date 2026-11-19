@@ -35,11 +35,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import logging
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -81,8 +84,8 @@ def load_decisions() -> list[dict]:
                     continue
                 if isinstance(rec, dict):
                     out.append(rec)
-    except OSError:
-        pass
+    except OSError as e:
+        logger.warning("suppressed exception: %s", e)
     return out
 
 

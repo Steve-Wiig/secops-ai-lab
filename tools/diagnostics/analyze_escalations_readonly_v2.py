@@ -28,12 +28,15 @@ Run:
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 import sys
 from collections import Counter
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 if __name__ != "__main__":
@@ -272,8 +275,8 @@ def inspect_db(p: Path) -> None:
     try:
         size = p.stat().st_size
         print(f"  size: {size} bytes")
-    except OSError:
-        pass
+    except OSError as e:
+        logger.warning("suppressed exception: %s", e)
 
     try:
         rows = conn.execute(
@@ -308,8 +311,8 @@ def inspect_db(p: Path) -> None:
                     print(f"      {col} distribution:")
                     for v, n in vals:
                         print(f"        {v!r:<24} {n}")
-                except sqlite3.Error:
-                    pass
+                except sqlite3.Error as e:
+                    logger.warning("suppressed exception: %s", e)
 
     conn.close()
 

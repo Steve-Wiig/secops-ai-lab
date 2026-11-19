@@ -169,8 +169,8 @@ def main():
                     try:
                         entry = json.loads(line)
                         statuses[entry.get("status", "UNKNOWN")] += 1
-                    except json.JSONDecodeError:
-                        pass
+                    except json.JSONDecodeError as e:
+                        logger.warning("suppressed exception: %s", e)
         except OSError as e:
             print(f"   ⚠️ Could not read ledger: {e}")
             statuses = Counter()

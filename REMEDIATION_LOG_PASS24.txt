@@ -1,0 +1,202 @@
+REMEDIATION_LOG_PASS24
+======================
+Pass: 24 (eliminate pass-only except handlers in tools/ and scripts/)
+Date: 2026-11-18
+Objective: Make silent failures visible by replacing `pass` in except handlers with `logger.warning(...)`
+Control flow: UNCHANGED (no raise, no return value changes)
+
+==========================================================
+STEP 1 — TARGET MAP (before editing)
+==========================================================
+
+File:Count map for pass-only except handlers in tools/ and scripts/:
+
+  scripts/pre_commit_secret_scan.py : 3  (lines 114, 120, 168)
+  tools/context_loader.py           : 1  (line 73)
+  tools/dashboard.py                : 1  (line 172)
+  tools/diagnostics/analyze_escalations_readonly_v2.py : 2  (lines 275, 311)
+  tools/diagnostics/analyze_escalations_readonly_v3.py : 1  (line 85)
+  tools/diagnostics/audit_dashboard_readonly.py        : 1  (line 27)
+  tools/llm_analyze.py              : 1  (line 19)
+  tools/review_queue.py             : 1  (line 84)
+  tools/vector_partition_index_check.py : 5  (lines 140, 171, 180, 213, 221)
+  tools/web_ui/server.py            : 1  (line 186)
+
+  TOTAL: 10 files, 17 handlers
+
+==========================================================
+STEP 2 — TRANSFORMATIONS APPLIED (16 handlers changed)
+==========================================================
+
+Rule: `except SomeException: pass` → `except SomeException as e: logger.warning("suppressed exception: %s", e)`
+      Keep existing "as e" if present; add if not. Preserve indentation. No raise, no control flow change.
+
+1. tools/vector_partition_index_check.py (5 handlers)
+   - Line 140: except (json.JSONDecodeError, OSError): pass
+               → except (json.JSONDecodeError, OSError) as e: logger.warning("suppressed exception: %s", e)
+   - Line 171: except (ValueError, TypeError): pass  (nested, 16-space indent)
+               → except (ValueError, TypeError) as e: logger.warning("suppressed exception: %s", e)
+   - Line 180: except (ValueError, TypeError): pass  (nested, 20-space indent)
+               → except (ValueError, TypeError) as e: logger.warning("suppressed exception: %s", e)
+   - Line 213: except ValueError: pass
+               → except ValueError as e: logger.warning("suppressed exception: %s", e)
+   - Line 221: except (ValueError, TypeError): pass
+               → except (ValueError, TypeError) as e: logger.warning("suppressed exception: %s", e)
+   Logger: ADDED (see Step 3)
+
+2. tools/context_loader.py (1 handler)
+   - Line 73: except (OSError, UnicodeDecodeError): pass  (20-space indent)
+               → except (OSError, UnicodeDecodeError) as e: logger.warning("suppressed exception: %s", e)
+   Logger: ADDED (see Step 3)
+
+3. tools/dashboard.py (1 handler)
+   - Line 172: except json.JSONDecodeError: pass  (24-space indent)
+               → except json.JSONDecodeError as e: logger.warning("suppressed exception: %s", e)
+   Logger: already present (logger)
+
+4. tools/diagnostics/analyze_escalations_readonly_v2.py (2 handlers)
+   - Line 275: except OSError: pass  (8-space indent)
+               → except OSError as e: logger.warning("suppressed exception: %s", e)
+   - Line 311: except sqlite3.Error: pass  (20-space indent)
+               → except sqlite3.Error as e: logger.warning("suppressed exception: %s", e)
+   Logger: ADDED (see Step 3)
+
+5. tools/diagnostics/analyze_escalations_readonly_v3.py (1 handler)
+   - Line 85: except OSError: pass  (8-space indent)
+               → except OSError as e: logger.warning("suppressed exception: %s", e)
+   Logger: ADDED (see Step 3)
+
+6. tools/diagnostics/audit_dashboard_readonly.py (1 handler)
+   - Line 27: except json.JSONDecodeError: pass  (single-line, 12-space indent)
+               → except json.JSONDecodeError as e: logger.warning("suppressed exception: %s", e)
+               (split into multi-line format)
+   Logger: already present (logger)
+
+7. tools/review_queue.py (1 handler)
+   - Line 84: except OSError: pass  (8-space indent)
+               → except OSError as e: logger.warning("suppressed exception: %s", e)
+   Logger: ADDED (see Step 3)
+
+8. tools/web_ui/server.py (1 handler)
+   - Line 186: except json.JSONDecodeError: pass  (12-space indent)
+               → except json.JSONDecodeError as e: log.warning("suppressed exception: %s", e)
+               (uses existing "log" logger name)
+   Logger: already present (log)
+
+9. scripts/pre_commit_secret_scan.py (3 handlers)
+   - Line 114: except re.error: pass  # Skip invalid patterns  (12-space indent)
+               → except re.error as e: logger.warning("suppressed exception: %s", e)  # Skip invalid patterns
+   - Line 120: except re.error: pass  (12-space indent)
+               → except re.error as e: logger.warning("suppressed exception: %s", e)
+   - Line 168: except OSError: pass  (12-space indent)
+               → except OSError as e: logger.warning("suppressed exception: %s", e)
+   Logger: ADDED (see Step 3)
+
+==========================================================
+STEP 3 — LOGGER PRESENCE
+==========================================================
+
+Files missing logger → added `import logging` + `logger = logging.getLogger(__name__)`:
+
+  1. tools/vector_partition_index_check.py
+     - Added: import logging (after import json)
+     - Added: logger = logging.getLogger(__name__) (after last top-level import)
+
+  2. tools/context_loader.py
+     - Added: import logging (after import re)
+     - Added: logger = logging.getLogger(__name__) (after last top-level import)
+
+  3. tools/diagnostics/analyze_escalations_readonly_v2.py
+     - Added: import logging (after import json)
+     - Added: logger = logging.getLogger(__name__) (after from typing import Any)
+
+  4. tools/diagnostics/analyze_escalations_readonly_v3.py
+     - Added: import logging (after import json)
+     - Added: logger = logging.getLogger(__name__) (after from typing import Any, Iterable)
+
+  5. tools/review_queue.py
+     - Added: import logging (after import json)
+     - Added: logger = logging.getLogger(__name__) (after from typing import Any)
+
+  6. scripts/pre_commit_secret_scan.py
+     - Added: import logging (after import re)
+     - Added: logger = logging.getLogger(__name__) (after from typing import Dict, List, Optional, Tuple)
+
+Files with existing logger (no change needed):
+
+  7. tools/llm_analyze.py        → logger = logging.getLogger(__name__)
+  8. tools/dashboard.py          → logger = logging.getLogger(__name__)
+  9. tools/diagnostics/audit_dashboard_readonly.py → logger = logging.getLogger(__name__)
+  10. tools/web_ui/server.py     → log = logging.getLogger("web_ui.server")  (used "log" in log calls)
+
+==========================================================
+STEP 4 — VALIDATION RESULTS
+==========================================================
+
+All 10 files validated with:
+  - python3 -m py_compile <file>  → exit 0 (PASS)
+  - python3 -c "import ast; ast.parse(open('<file>').read())" → no exception (PASS)
+
+  PASS: tools/vector_partition_index_check.py
+  PASS: tools/context_loader.py
+  PASS: tools/dashboard.py
+  PASS: tools/diagnostics/analyze_escalations_readonly_v2.py
+  PASS: tools/diagnostics/analyze_escalations_readonly_v3.py
+  PASS: tools/diagnostics/audit_dashboard_readonly.py
+  PASS: tools/review_queue.py
+  PASS: tools/web_ui/server.py
+  PASS: scripts/pre_commit_secret_scan.py
+
+No files required restoration from .bak backup.
+
+==========================================================
+STEP 5 — VERIFICATION (count dropped)
+==========================================================
+
+Re-scan after remediation:
+
+  BEFORE: 10 files, 17 pass-only except handlers
+  AFTER:  1 file,   1 pass-only except handler
+
+  Remaining handler (justified — optional import guard, left unchanged):
+    tools/llm_analyze.py:19
+      try:
+          from dotenv import load_dotenv
+          load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+      except ImportError:
+          pass
+      ^— Legitimate optional-import guard; not transformed per rules.
+
+  All other 16 handlers converted to logger.warning() calls.
+
+==========================================================
+BACKUP FILES
+==========================================================
+
+Each source file was backed up to <name>.bak before editing:
+  tools/vector_partition_index_check.py.bak
+  tools/llm_analyze.py.bak
+  tools/context_loader.py.bak
+  tools/dashboard.py.bak
+  tools/diagnostics/analyze_escalations_readonly_v2.py.bak
+  tools/diagnostics/analyze_escalations_readonly_v3.py.bak
+  tools/diagnostics/audit_dashboard_readonly.py.bak
+  tools/review_queue.py.bak
+  tools/web_ui/server.py.bak
+  scripts/pre_commit_secret_scan.py.bak
+
+==========================================================
+SCOPE LIMITS RESPECTED
+==========================================================
+
+- Only files under tools/ and scripts/ were modified.
+- No files under engine/, overnight/, tests/, contracts/, orchestrator/ were touched.
+- No new source files were created.
+- No control flow was changed (no raise added, no returns modified).
+- Optional import guards were left unchanged (1 justified skip).
+
+==========================================================
+RUNTIME VERIFICATION
+==========================================================
+
+Deferred to Linux VM (per task instructions).

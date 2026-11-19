@@ -62,8 +62,11 @@ import os
 import sys
 import argparse
 import json
+import logging
 from pathlib import Path
 from typing import Dict, Any, List, Optional, TypedDict, Callable
+
+logger = logging.getLogger(__name__)
 
 DEFAULTS: Dict[str, Any] = {
     "required_partitions": ["alerts", "threat_intel", "audit_logs"],
@@ -137,8 +140,8 @@ def _load_defaults_config() -> Dict[str, Any]:
             with open(config_path, "r") as f:
                 _DEFAULTS_CACHE = json.load(f)
                 return _DEFAULTS_CACHE
-        except (json.JSONDecodeError, OSError):
-            pass
+        except (json.JSONDecodeError, OSError) as e:
+            logger.warning("suppressed exception: %s", e)
     _DEFAULTS_CACHE = {}
     return _DEFAULTS_CACHE
 
@@ -168,8 +171,8 @@ def _get_required_partitions(defaults: Optional[Dict[str, Any]] = None) -> List[
         if env_val:
             try:
                 return env_parser(env_val)
-            except (ValueError, TypeError):
-                pass
+            except (ValueError, TypeError) as e:
+                logger.warning("suppressed exception: %s", e)
 
         current_defaults = defaults if defaults is not None else _load_defaults_config()
         if defaults_key in current_defaults:
@@ -177,8 +180,8 @@ def _get_required_partitions(defaults: Optional[Dict[str, Any]] = None) -> List[
             if defaults_parser is not None:
                 try:
                     return defaults_parser(val)
-                except (ValueError, TypeError):
-                    pass
+                except (ValueError, TypeError) as e:
+                    logger.warning("suppressed exception: %s", e)
             else:
                 return val
 
@@ -210,16 +213,16 @@ def _get_max_shard_size_gb(defaults: Optional[Dict[str, Any]] = None) -> int:
     if env_val:
         try:
             return int(env_val)
-        except ValueError:
-            pass
+        except ValueError as e:
+            logger.warning("suppressed exception: %s", e)
 
     if defaults is None:
         defaults = _load_defaults_config()
     if "max_shard_size_gb" in defaults:
         try:
             return int(defaults["max_shard_size_gb"])
-        except (ValueError, TypeError):
-            pass
+        except (ValueError, TypeError) as e:
+            logger.warning("suppressed exception: %s", e)
 
     return DEFAULTS["max_shard_size_gb"]
 

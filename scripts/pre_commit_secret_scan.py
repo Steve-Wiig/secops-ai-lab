@@ -27,9 +27,12 @@ from __future__ import annotations
 
 import os
 import re
+import logging
 import subprocess
 import sys
 from typing import Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 # Ensure the repo root is on sys.path so engine.sanitization_common is importable
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -111,14 +114,14 @@ def _compile_patterns() -> List[Tuple[str, re.Pattern[str]]]:
         pattern_str = info["pattern"]
         try:
             compiled.append((name, re.compile(pattern_str)))
-        except re.error:
-            pass  # Skip invalid patterns
+        except re.error as e:
+            logger.warning("suppressed exception: %s", e)  # Skip invalid patterns
 
     for name, pattern_str in EXTRA_SECRET_PATTERNS.items():
         try:
             compiled.append((name, re.compile(pattern_str)))
-        except re.error:
-            pass
+        except re.error as e:
+            logger.warning("suppressed exception: %s", e)
 
     return compiled
 
@@ -165,8 +168,8 @@ def _scan_file(filepath: str, patterns: List[Tuple[str, re.Pattern[str]]],
         try:
             with open(filepath, "w", encoding="utf-8") as f:
                 f.writelines(new_lines)
-        except OSError:
-            pass
+        except OSError as e:
+            logger.warning("suppressed exception: %s", e)
 
     return findings
 

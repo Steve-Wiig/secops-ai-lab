@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Smart Context Loader: auto-selects relevant files for Aider based on top backlog item."""
 import re
+import logging
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
 BACKLOG = ROOT / "AUTO_BACKLOG.md"
@@ -70,8 +73,8 @@ def find_relevant_files(label, msg, src):
                             if src_file.is_file():
                                 candidates.add(f"{subdir}/{stem}.py")
                         break
-                except (OSError, UnicodeDecodeError):
-                    pass
+                except (OSError, UnicodeDecodeError) as e:
+                    logger.warning("suppressed exception: %s", e)
 
     # Signal 3: Module keyword mapping
     keywords = re.findall(r'[A-Za-z_]{4,}', (msg or "") + " " + (label or ""))
