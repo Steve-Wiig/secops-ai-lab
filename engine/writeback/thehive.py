@@ -160,7 +160,13 @@ class TheHiveWritebackAdapter:
         if mode == 'draft':
             data['status'] = 'Open'
             data['tags'] = data.get('tags', []) + ['draft-mode']
-        sanitized = sanitize_payload(data)
+        sanitized = {}
+        for key, value in data.items():
+            if isinstance(value, str):
+                result = sanitize_payload(value)
+                sanitized[key] = result["payload"] if isinstance(result, dict) and "payload" in result else result
+            else:
+                sanitized[key] = value
         self.verify_sanitization(sanitized, "sanitized payload")
         return sanitized
 
@@ -265,6 +271,9 @@ class TheHiveWritebackAdapter:
                     args.authorization_token,
                     expected_target="thehive",
                 )
+
+            if args.mode == "draft":
+                return 0
 
             case_id = self.call_thehive_api(
                 args.url,

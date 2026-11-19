@@ -66,7 +66,7 @@ class TestAuthWithTokenSet:
         assert r.json().get("paused") in (True, False)
 
     def test_backlog_write_with_correct_token(self):
-        r = client.post("/api/backlog", headers=AUTH_HEADERS, json_body={"file": "x.py", "task": "t"})
+        r = client.post("/api/backlog", headers=AUTH_HEADERS, json={"file": "x.py", "task": "t"})
         assert r.status_code not in (401, 503)
         assert r.json().get("status") == "success"
 

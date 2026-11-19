@@ -8,7 +8,7 @@ import logging
 import hashlib
 import json
 from datetime import datetime, timezone, timedelta
-from typing import Any, Dict
+from typing import Any, Dict, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field
 from uuid import uuid4
 
@@ -62,9 +62,43 @@ def create_authorization(
 
 # Backward compatibility alias for existing test suite
 
-def parse_writeback_authorization(data: dict) -> Authorization:
-    """Parse and validate writeback authorization from dict."""
-    return Authorization(**data)
+def parse_writeback_authorization(data: Union[str, dict], expected_target: Optional[str] = None) -> Authorization:
+    """Parse and validate writeback authorization from dict or JSON string.
+
+    Args:
+        data: Authorization data as a dict or JSON string.
+        expected_target: If set, the authorization target must match this value.
+
+    Returns:
+        A valid Authorization instance.
+
+    Raises:
+        RuntimeError: If the token is malformed, expired, wrong target, or invalid action.
+    """
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except json.JSONDecodeError:
+            raise RuntimeError("Malformed authorization token: not valid JSON")
+
+    try:
+        auth = Authorization(**data)
+    except Exception as e:
+        raise RuntimeError(f"Malformed authorization token: {e}")
+
+    if expected_target is not None and auth.target != expected_target:
+        raise RuntimeError(
+            f"Authorization target '{auth.target}' does not match expected '{expected_target}'"
+        )
+
+    if auth.is_expired():
+        raise RuntimeError("Authorization token has expired")
+
+    valid_actions = {"ENRICH", "ESCALATE", "REVIEW_REQUIRED"}
+    if auth.action not in valid_actions:
+        raise RuntimeError(f"Invalid authorization action: '{auth.action}'")
+
+    return auth
 
 
 

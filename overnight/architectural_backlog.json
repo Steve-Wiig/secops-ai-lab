@@ -13,5 +13,15 @@
         "file": "tools/dynamic_vram_budget_check.py",
         "task": "Replace ad-hoc parse_mem_value() with a typed MemoryUnit dataclass and isolated parsing logic.",
         "priority": "medium"
+    },
+    {
+        "file": "x.py",
+        "task": "t",
+        "priority": "high"
+    },
+    {
+        "file": "x.py",
+        "task": "t",
+        "priority": "high"
     }
 ]
