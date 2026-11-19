@@ -202,3 +202,62 @@ See tests/test_webui_auth.py in this repo. Summary:
 - Only tools/web_ui/server.py edited; tests/test_webui_auth.py created;
   server.py.bak backup retained. No new dependencies. No business logic
   changed. Token read exclusively from os.environ (SOC_WEBUI_TOKEN).
+
+================================================================================
+PASS20 APPENDIX — tools/verify_changes.py P0 silent-failure fix
+Timestamp: 2026-11-18 (Wed)
+================================================================================
+
+DEFECT: P0 silent failure (`except Exception: pass`) in tools/verify_changes.py.
+
+LOCATION OF FIX:
+- file:line -> tools/verify_changes.py:489 (previously `except Exception:` / `pass` at lines 489-490)
+
+CLASSIFICATION: "anywhere else" (main() stdout-encoding reconfiguration in `main()` — not file reading, not AST parsing). Per rules: log the error with full context.
+
+CHANGE MADE:
+- Added `import logging` to module imports.
+- Added module-level `logger = logging.getLogger(__name__)` after ROOT/sys.path setup.
+- Replaced:
+      except Exception:
+          pass
+    with:
+      except Exception as e:
+          logger.warning("Failed to reconfigure stdout encoding: %s", e)
+
+This preserves external behavior (exit codes, output format) — stdout reconfiguration is best-effort; a failure is now logged instead of silently swallowed.
+
+py_compile RESULT:
+- Command: python -m py_compile tools/verify_changes.py
+- Exit code: 0 (compiles cleanly)
+
+DIFF:
+diff --git a/tools/verify_changes.py b/tools/verify_changes.py
+index ff4a7b9a..3fe42b86 100644
+--- a/tools/verify_changes.py
++++ b/tools/verify_changes.py
+@@ -26,6 +26,7 @@ from __future__ import annotations
+ import argparse
+ import ast
+ import json
++import logging
+ import re
+ import subprocess
+ import sys
+@@ -34,6 +35,8 @@ from pathlib import Path
+ ROOT = Path(__file__).resolve().parent.parent
+ sys.path.insert(0, str(ROOT))
+ 
++logger = logging.getLogger(__name__)
++
+ # ---------------------------------------------------------------------------
+ # Configuration for Check 1 - AST swallow scan
+ # ---------------------------------------------------------------------------
+@@ -486,8 +489,8 @@ def main(argv=None):
+     # Ensure UTF-8 output on Windows (cp1252 cannot encode some Unicode)
+     try:
+         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+-    except Exception:
+-        pass
++    except Exception as e:
++        logger.warning("Failed to reconfigure stdout encoding: %s", e)

@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import logging
 import re
 import subprocess
 import sys
@@ -33,6 +34,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Configuration for Check 1 - AST swallow scan
@@ -486,8 +489,8 @@ def main(argv=None):
     # Ensure UTF-8 output on Windows (cp1252 cannot encode some Unicode)
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning("Failed to reconfigure stdout encoding: %s", e)
 
     exit_code = 0
     results_summary = []
