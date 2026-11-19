@@ -1,0 +1,206 @@
+================================================================================
+MORNING INVENTORY REPORT
+================================================================================
+Generated: Mon Nov 16 2026 23:15 UTC
+Repo: D:\Secops-ai-lab\secops-ai-lab
+Scope: Inventory only. No source edits, no commits, no pushes, no service restarts.
+================================================================================
+
+================================================================================
+TASK 1 - FULL SUITE HANGERS
+================================================================================
+
+pytest-timeout: INSTALLED (v2.4.0) via `pip install --user pytest-timeout`.
+
+Command executed:
+  python3 -m pytest tests/ -q --timeout=10 --timeout-method=thread -p no:cacheprovider
+Output teed to: /tmp/full_suite.log
+
+RESULT: The suite was INTERRUPTED during collection. 34 collection errors
+prevented any test from executing. No tests ran, so no per-test timeouts
+occurred and no pass/fail counts for executed tests exist.
+
+Counts:
+  Passed: 0
+  Failed: 0
+  Errors (collection): 34
+  Timed out (10s limit): 0
+
+Top 10 timed-out tests: NONE (no tests executed to completion).
+
+Collection error summary (root causes):
+  - ModuleNotFoundError: requests           (multiple test modules)
+  - ModuleNotFoundError: redis              (multiple test modules)
+  - ModuleNotFoundError: fcntl              (multiple test modules, Linux-only)
+  - ModuleNotFoundError: numpy              (tests/test_embeddings.py)
+  - ModuleNotFoundError: psycopg2           (tests/test_context_stitcher.py)
+  - ModuleNotFoundError: pytest_mock        (tests/test_retention.py)
+  - UnicodeDecodeError (cp1252)             (tests/test_llm_client_budget_reservation.py,
+                                             tests/test_review_shadows_safety.py)
+
+Full error list is in /tmp/full_suite.log.
+
+Note: pytest-timeout was installed successfully. The fallback path
+(running each test file individually under timeout 30) was NOT needed
+because pytest-timeout is available, though the suite did not reach
+test execution due to collection errors.
+
+================================================================================
+TASK 2 - RECOUNT SWALLOW SITES
+================================================================================
+
+tools/verify_changes.py does NOT exist in the repository.
+Command `python3 tools/verify_changes.py --ast-scan` could not be executed.
+
+Result: FAILURE - tool missing. No site count, no delta, no top-10 file
+list available.
+
+Baseline reference: 44 sites before this session (per task description).
+Note: openrouter_quota.py was reportedly fixed tonight and should show zero
+sites, but this cannot be verified without the verify_changes.py tool.
+
+================================================================================
+TASK 3 - UNVERSIONED CONTROL PLANE
+================================================================================
+
+The following supervisor scripts are referenced at Linux paths (/home/swiig/)
+and do NOT exist on this Windows host:
+
+1. /home/swiig/never_stop_commander.sh  -> NOT FOUND
+2. /home/swiig/phone_reviewer_daemon_v2.sh  -> NOT FOUND
+3. /home/swiig/dashboard_watchdog.sh  -> NOT FOUND
+
+File size: N/A (file absent)
+First 30 lines: N/A (file absent)
+Git operations grep (git pull/reset/checkout/commit/push): N/A (file absent)
+
+These are outside the repo and are the actual process supervisors, but they
+are not present on this system.
+
+================================================================================
+TASK 4 - QUARANTINE THE BROKEN MIGRATIONS
+================================================================================
+
+COMPLETED.
+
+Directory created: tools/migrations/_QUARANTINED/
+
+Moves performed:
+  tools/migrations/master_p0_fix.py
+    -> tools/migrations/_QUARANTINED/master_p0_fix.py.disabled  (3827 bytes)
+  tools/migrations/polish_p0_runtime.py
+    -> tools/migrations/_QUARANTINED/polish_p0_runtime.py.disabled  (1941 bytes)
+
+No contents were edited or deleted.
+
+Rationale: master_p0_fix.py injects a wrapper _p0_safe_post() whose body calls
+requests.post(), then performs a global string replace of 'requests.post' with
+'_p0_safe_post' across file contents. On a second run, the wrapper's own body
+would call _p0_safe_post() (itself) instead of requests.post(), causing infinite
+recursion. Running it again would reintroduce the bug fixed tonight in
+engine/aider_provider.py.
+
+Remaining files in tools/migrations/:
+  fix_ledger_final.py (741 bytes)
+  fix_p1_issues.py    (1702 bytes)
+  setup_step1.py      (12076 bytes)
+
+================================================================================
+TASK 5 - CHECK THE GITIGNORE BLANKET
+================================================================================
+
+.gitignore line 60: "overnight/"  -> YES, the bare directory entry is still present.
+
+This bare rule silently leaves new overnight source files untracked while the
+specific artifact rules below are redundant (they match subsets already covered
+by the blanket).
+
+All overnight/ patterns in .gitignore (23 total):
+
+  Line  2: overnight/evidence/
+  Line  3: overnight/*.log
+  Line  4: overnight/progress.json
+  Line  5: overnight/morning_report.md
+  Line  6: overnight/audits/
+  Line  7: overnight/spike_plans/
+  Line  8: overnight/tasks.json
+  Line 19: overnight/*.json
+  Line 20: overnight/*.lock
+  Line 22: overnight/.telemetry_buffer/
+  Line 23: overnight/defeat_ledger.jsonl
+  Line 28: overnight/.reasoning_buffer/
+  Line 29: overnight/advisory_queue/
+  Line 30: overnight/oracle_queue/pending/
+  Line 31: overnight/oracle_queue/rejected/
+  Line 38: overnight/*.txt
+  Line 39: overnight/*.jsonl
+  Line 51: overnight/daemon.pid
+  Line 52: overnight/*.log   (duplicate of line 3)
+  Line 53: overnight/*.log.pre-*
+  Line 59: overnight.sh
+  Line 60: overnight/        <-- BARE DIRECTORY RULE (line 60)
+  Line 77: overnight/improvement_ledger.jsonl
+
+Concern confirmed: the bare "overnight/" rule on line 60 will swallow any new
+source files placed under overnight/ without explicit tracking.
+
+================================================================================
+TASK 6 - CHECK THE WEB UI EXPOSURE
+================================================================================
+
+File read: tools/web_ui/server.py
+
+Binding (from `if __name__ == "__main__"` block):
+  uvicorn.run(app, host="0.0.0.0", port=8000)
+  Host: 0.0.0.0 (all interfaces, externally reachable)
+  Port: 8000
+
+Systemd unit check:
+  /home/swiig/.config/systemd/user/soc-webui.service -> NOT FOUND (Linux path,
+  absent on this Windows host). Host/port could not be cross-verified from a
+  unit file.
+
+Authentication: NONE detected.
+  - No Depends(...) usage
+  - No HTTPBearer
+  - No api_key check on requests
+  - No token validation
+  - CORS middleware allows all origins (*), all methods, all headers
+
+State-mutating routes (write/side-effect endpoints):
+
+  POST  /api/pause          -> toggle_pause()     (creates/removes .swarm_paused)
+  POST  /api/backlog        -> add_backlog()      (writes architectural_backlog.json)
+  DELETE /api/backlog       -> remove_backlog()   (writes architectural_backlog.json)
+  GET   /api/logs/download  -> download_logs()    (returns log file as FileResponse)
+  POST  /api/chat           -> chat()             (calls OpenRouter API, writes usage cache)
+  POST  /api/settings       -> save_settings()    (acknowledges settings update)
+
+Read-only routes (for reference):
+  GET  /, GET /api/status, GET /api/backlog, GET /api/logs, GET /api/usage,
+  GET /stream/logs, GET /api/live-activity, GET /api/settings, GET /api/system-status
+
+================================================================================
+TASK 7 - CHECK THE BACKUP FAILURE
+================================================================================
+
+Script search for automated_backup.sh:
+  - Not found in repo (no tools/automated_backup.sh)
+  - find / -name automated_backup.sh equivalent on Windows: NOT FOUND
+
+Systemd unit check:
+  /home/swiig/.config/systemd/user/soc-backup.timer  -> NOT FOUND
+  /home/swiig/.config/systemd/user/soc-backup.service -> NOT FOUND
+  (Linux systemd paths absent on this Windows host)
+
+Timer schedule: N/A (unit not present)
+Journalctl consecutive failures: N/A (journalctl not available on Windows;
+unit not present)
+
+Cannot determine failure count or timer schedule on this system. The script
+tools/automated_backup.sh does not exist anywhere in the repo and was not
+created (per instructions: do not create the script).
+
+================================================================================
+END OF REPORT
+================================================================================

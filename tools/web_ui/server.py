@@ -8,6 +8,39 @@ import time
 import urllib.request
 from pathlib import Path
 from openai import OpenAI
+import hmac
+import logging
+
+log = logging.getLogger("web_ui.server")
+
+# Bearer token for state-mutating web UI routes. Read from env only; never
+# hardcoded, never read from a file.
+WEBUI_TOKEN = os.environ.get("SOC_WEBUI_TOKEN", "").strip()
+
+
+def _check_auth(request: Request):
+    """Validate Authorization: Bearer <token> for state-mutating routes.
+
+    Returns a JSONResponse to return to the caller when access is denied,
+    or None when the request is authorized. Fails closed: if
+    SOC_WEBUI_TOKEN is unset/empty, mutating routes return 503 and an error
+    is logged instead of silently allowing access.
+    """
+    token = WEBUI_TOKEN
+    if not token:
+        log.error("SOC_WEBUI_TOKEN is not set; refusing state-mutating request (fail-closed, 503)")
+        return JSONResponse(
+            status_code=503,
+            content={"error": "Web UI authentication not configured: set the SOC_WEBUI_TOKEN environment variable"},
+        )
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith("Bearer "):
+        return JSONResponse(status_code=401, content={"error": "Missing Authorization: Bearer <token> header"})
+    provided_token = auth_header[len("Bearer "):]
+    if not hmac.compare_digest(provided_token, token):
+        return JSONResponse(status_code=401, content={"error": "Invalid bearer token"})
+    return None
+
 
 app = FastAPI()
 
@@ -54,7 +87,10 @@ async def get_status():
     return {"current_task": current_task, "skipped_files": skip_count, "paused": is_paused}
 
 @app.post("/api/pause")
-async def toggle_pause():
+async def toggle_pause(request: Request):
+    auth_error = _check_auth(request)
+    if auth_error is not None:
+        return auth_error
     paused_file = BASE_DIR / ".swarm_paused"
     if paused_file.exists():
         paused_file.unlink()
@@ -75,6 +111,9 @@ async def get_backlog():
 
 @app.post("/api/backlog")
 async def add_backlog(request: Request):
+    auth_error = _check_auth(request)
+    if auth_error is not None:
+        return auth_error
     data = await request.json()
     backlog_file = BASE_DIR / "overnight" / "architectural_backlog.json"
     items = []
@@ -89,6 +128,9 @@ async def add_backlog(request: Request):
 
 @app.delete("/api/backlog")
 async def remove_backlog(request: Request):
+    auth_error = _check_auth(request)
+    if auth_error is not None:
+        return auth_error
     file_to_remove = request.query_params.get("file")
     backlog_file = BASE_DIR / "overnight" / "architectural_backlog.json"
     if file_to_remove and backlog_file.exists():
@@ -119,7 +161,12 @@ async def get_logs(lines: int = 50):
     return {"logs": []}
 
 @app.get("/api/logs/download")
-async def download_logs():
+async def download_logs(request: Request):
+    auth_error = _check_auth(request)
+    if auth_error is not None:
+        return auth_error
+    # Log download may expose sensitive operational data; it is protected by
+    # the same bearer-token check as the write routes.
     log_file = BASE_DIR / "logs" / "swarm_systemd.log"
     if log_file.exists():
         return FileResponse(log_file, filename='swarm_systemd.log')
@@ -177,6 +224,9 @@ async def get_usage():
 
 @app.post("/api/chat")
 async def chat(request: Request):
+    auth_error = _check_auth(request)
+    if auth_error is not None:
+        return auth_error
     data = await request.json()
     message = data.get("message", "")
     file_path = data.get("file_path")
@@ -455,10 +505,13 @@ async def get_settings():
 
 
 @app.post("/api/settings")
-async def save_settings(request: dict = None):
+async def save_settings(request: Request, body: dict = None):
     """Save worker settings from dashboard (env-only, no persistence yet)."""
+    auth_error = _check_auth(request)
+    if auth_error is not None:
+        return auth_error
     # Stub: log the attempt but don't persist until we have a settings store
-    print(f"⚙️ Settings update requested: {request}")
+    print(f"⚙️ Settings update requested: {body}")
     return {"status": "acknowledged", "note": "Runtime-only; restart required"}
 
 

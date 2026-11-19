@@ -1,0 +1,204 @@
+REMEDIATION_LOG_PASS20
+======================
+Objective: Add bearer-token authentication to all web UI state-mutating routes.
+Status: APPLIED (compile-checked). Runtime execution deferred to Linux VM (see NOTE below).
+
+1. FRAMEWORK DETECTED
+---------------------
+- Web framework: FastAPI (Starlette-based). Entry point binds uvicorn on 0.0.0.0:8000
+  in `if __name__ == "__main__"`; no auth middleware previously registered.
+- Route registration mechanism: FastAPI decorators (@app.get / @app.post /
+  @app.delete) applied to async route functions.
+- Previously exposed state-mutating routes (zero authentication):
+  * POST  /api/pause         -> toggle_pause()           declared at line 56
+  * POST  /api/backlog       -> add_backlog()            declared at line 76
+  * DELETE /api/backlog      -> remove_backlog()         declared at line 90
+  * GET   /api/logs/download -> download_logs()          declared at line 121
+  * POST  /api/chat          -> chat()                   declared at line 178
+  * POST  /api/settings      -> save_settings()          declared at line 457
+
+2. CHANGES
+----------
+Files modified: tools/web_ui/server.py (backup at tools/web_ui/server.py.bak)
+Files created:  tests/test_webui_auth.py
+No new dependencies added. No route business logic changed; only auth checks
+were added at the top of each mutating route.
+
+Auth design (added near top of server.py, before `app = FastAPI()`):
+- Token source: WEBUI_TOKEN = os.environ.get("SOC_WEBUI_TOKEN", "").strip()
+  (read from env only; never hardcoded, never read from a file).
+- Helper _check_auth(request):
+    * If SOC_WEBUI_TOKEN is empty/unset -> log ERROR + return 503
+      {"error": "Web UI authentication not configured: set the SOC_WEBUI_TOKEN environment variable"}
+      (FAIL-CLOSED: write routes never silently allow access).
+    * Else extract "Authorization: Bearer <token>", compare with
+      hmac.compare_digest (constant time); mismatch or missing header -> 401.
+- Applied _check_auth to all 6 mutating routes, including GET /api/logs/download
+  (justification in-code comment: log download may expose sensitive operational
+  data, so it is protected by the same bearer-token check as the write routes).
+- toggle_pause() gained a `request: Request` parameter.
+- save_settings() signature changed from `request: dict = None` to
+  `request: Request, body: dict = None` (identical body semantics; param renamed
+  only because `request` is reserved for the Request injection).
+
+3. py_compile VERIFICATION (raw output)
+---------------------------------------
+Command: python -m py_compile tools/web_ui/server.py
+Result: exit code 0 (compiles cleanly)
+
+Command: python -m py_compile tools/web_ui/server.py.bak
+Result: exit code 0
+
+Command: python -m py_compile tests/test_webui_auth.py
+Result: exit code 0
+
+4. TEST RUN (raw output) — CANNOT RUN ON WINDOWS HOST
+-----------------------------------------------------
+Command: python -m pytest tests/test_webui_auth.py -q
+Result:
+=================================== ERRORS =====================================
+_________________ ERROR collecting tests/test_webui_auth.py __________________
+ImportError while importing test module '...\tests\test_webui_auth.py'
+tests\test_webui_auth.py:17: in <module>
+    from fastapi.testclient import TestClient
+E   ModuleNotFoundError: No module named 'fastapi'
+=========================== short test summary info ============================
+ERROR tests/test_webui_auth.py
+1 error in 0.53s
+
+NOTE: The Windows host lacks FastAPI/httpx (TestClient dependencies), so the
+test suite cannot be executed here. py_compile confirms syntax validity only.
+Runtime verification (401 without token, 401 with wrong token, not-401/503
+with correct token, 503 when SOC_WEBUI_TOKEN unset, error logged) is deferred
+to the Linux VM where the test client dependencies are available.
+
+5. AUTH DIFF (server.py.bak -> server.py)
+-----------------------------------------
+--- tools/web_ui/server.py.bak
++++ tools/web_ui/server.py
+@@ -8,6 +8,39 @@
+ import urllib.request
+ from pathlib import Path
+ from openai import OpenAI
++import hmac
++import logging
++
++log = logging.getLogger("web_ui.server")
++
++# Bearer token for state-mutating web UI routes. Read from env only; never
++# hardcoded, never read from a file.
++WEBUI_TOKEN = os.environ.get("SOC_WEBUI_TOKEN", "").strip()
++
++
++def _check_auth(request: Request):
++    """Validate Authorization: Bearer <token> for state-mutating routes.
++
++    Returns a JSONResponse to return to the caller when access is denied,
++    or None when the request is authorized. Fails closed: if
++    SOC_WEBUI_TOKEN is unset/empty, mutating routes return 503 and an error
++    is logged instead of silently allowing access.
++    """
++    token = WEBUI_TOKEN
++    if not token:
++        log.error("SOC_WEBUI_TOKEN is not set; refusing state-mutating request (fail-closed, 503)")
++        return JSONResponse(
++            status_code=503,
++            content={"error": "Web UI authentication not configured: set the SOC_WEBUI_TOKEN environment variable"},
++        )
++    auth_header = request.headers.get("Authorization", "")
++    if not auth_header.startswith("Bearer "):
++        return JSONResponse(status_code=401, content={"error": "Missing Authorization: Bearer <token> header"})
++    provided_token = auth_header[len("Bearer "):]
++    if not hmac.compare_digest(provided_token, token):
++        return JSONResponse(status_code=401, content={"error": "Invalid bearer token"})
++    return None
++
+ app = FastAPI()
+@@ -54,7 +87,10 @@
+     return {"current_task": current_task, "skipped_files": skip_count, "paused": is_paused}
+ 
+ @app.post("/api/pause")
+-async def toggle_pause():
++async def toggle_pause(request: Request):
++    auth_error = _check_auth(request)
++    if auth_error is not None:
++        return auth_error
+     paused_file = BASE_DIR / ".swarm_paused"
+     if paused_file.exists():
+         paused_file.unlink()
+@@ -75,6 +111,9 @@
+ 
+ @app.post("/api/backlog")
+ async def add_backlog(request: Request):
++    auth_error = _check_auth(request)
++    if auth_error is not None:
++        return auth_error
+     data = await request.json()
+     backlog_file = BASE_DIR / "overnight" / "architectural_backlog.json"
+     items = []
+@@ -89,6 +128,9 @@
+ 
+ @app.delete("/api/backlog")
+ async def remove_backlog(request: Request):
++    auth_error = _check_auth(request)
++    if auth_error is not None:
++        return auth_error
+     file_to_remove = request.query_params.get("file")
+     backlog_file = BASE_DIR / "overnight" / "architectural_backlog.json"
+@@ -119,7 +161,12 @@
+     return {"logs": []}
+ 
+ @app.get("/api/logs/download")
+-async def download_logs():
++async def download_logs(request: Request):
++    auth_error = _check_auth(request)
++    if auth_error is not None:
++        return auth_error
++    # Log download may expose sensitive operational data; it is protected by
++    # the same bearer-token check as the write routes.
+     log_file = BASE_DIR / "logs" / "swarm_systemd.log"
+@@ -177,6 +224,9 @@
+ 
+ @app.post("/api/chat")
+ async def chat(request: Request):
++    auth_error = _check_auth(request)
++    if auth_error is not None:
++        return auth_error
+     data = await request.json()
+     message = data.get("message", "")
+     file_path = data.get("file_path")
+@@ -455,10 +505,13 @@
+ 
+ @app.post("/api/settings")
+-async def save_settings(request: dict = None):
++async def save_settings(request: Request, body: dict = None):
+     """Save worker settings from dashboard (env-only, no persistence yet)."""
++    auth_error = _check_auth(request)
++    if auth_error is not None:
++        return auth_error
+     # Stub: log the attempt but don't persist until we have a settings store
+-    print(f"⚙️ Settings update requested: {request}")
++    print(f"⚙️ Settings update requested: {body}")
+     return {"status": "acknowledged", "note": "Runtime-only; restart required"}
+
+6. TEST CONTENTS: tests/test_webui_auth.py
+------------------------------------------
+See tests/test_webui_auth.py in this repo. Summary:
+- TestAuthWithTokenSet (SOC_WEBUI_TOKEN="testtoken-123" set at import time):
+    * every mutating route returns 401 without Authorization header
+    * every mutating route returns 401 with wrong bearer token
+    * every mutating route returns not-401/503 with correct token
+    * specific assertions: /api/pause returns paused flag; /api/backlog POST
+      returns {"status": "success"}; /api/backlog DELETE, /api/chat,
+      /api/settings, /api/logs/download all not in (401, 503)
+- TestFailClosedWhenTokenUnset:
+    * env var removed, module reloaded; every mutating route returns 503
+    * asserts an ERROR log mentioning SOC_WEBUI_TOKEN is emitted
+- Uses FastAPI TestClient; module import requires the env var set before import
+  because WEBUI_TOKEN is read at import time.
+
+7. GUARDRAIL COMPLIANCE
+-----------------------
+- Only tools/web_ui/server.py edited; tests/test_webui_auth.py created;
+  server.py.bak backup retained. No new dependencies. No business logic
+  changed. Token read exclusively from os.environ (SOC_WEBUI_TOKEN).

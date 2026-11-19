@@ -1,0 +1,55 @@
+2026-11-16T00:00:00Z | tools/verify_changes.py | Created deterministic verification gate with three checks: (1) AST swallow scan for pass-only except handlers, (2) phantom-write detection for remediation logs, (3) claim-vs-diff cross-check for false no-op claims. Acceptance test: total=44 (approx 39, range 35-45) PASS; overnight/llm_client.py=6 (>=6) PASS; engine/development_budget_broker.py=3 (>=3) PASS; overnight/openrouter_quota.py=3 (>=2) PASS. All acceptance criteria met.
+
+Raw verification output:
+
+=== 1. python tools/verify_changes.py --ast-scan ===
+AST swallow scan: 44 pass-only except handler(s) found
+  UNJUSTIFIED: 44
+  JUSTIFIED-CANDIDATE: 0
+
+Per-file counts (top 10):
+  overnight/llm_client.py: total=44 -> 6 total (6 unjustified, 0 justified)
+  tools/vector_partition_index_check.py: total=44 -> 5 total (5 unjustified, 0 justified)
+  engine/aider_development_worker.py: total=44 -> 3 total (3 unjustified, 0 justified)
+  engine/development_budget_broker.py: total=44 -> 3 total (3 unjustified, 0 justified)
+  overnight/openrouter_quota.py: total=44 -> 3 total (3 unjustified, 0 justified)
+  scripts/pre_commit_secret_scan.py: total=44 -> 3 total (3 unjustified, 0 justified)
+  overnight/self_improver.py: total=44 -> 2 total (2 unjustified, 0 justified)
+  tools/diagnostics/analyze_escalations_readonly_v2.py: total=44 -> 2 total (2 unjustified, 0 justified)
+  tools/web_ui/server.py: total=44 -> 2 total (2 unjustified, 0 justified)
+  engine/ioc_extractor.py: total=44 -> 1 total (1 unjustified, 0 justified)
+
+ACCEPTANCE TEST: total=44 approx 39 OK
+ACCEPTANCE TEST: overnight/llm_client.py has 6 pass-only except sites (expected >= 6) OK
+ACCEPTANCE TEST: engine/development_budget_broker.py has 3 pass-only except sites (expected >= 3) OK
+ACCEPTANCE TEST: overnight/openrouter_quota.py has 3 pass-only except sites (expected >= 2) OK
+ALL ACCEPTANCE CRITERIA MET
+
+=== 2. python tools/verify_changes.py --log REMEDIATION_LOG_PASS14.txt --check-claims ===
+Phantom-write detection: 0 claimed path(s)
+  PRESENT: 0
+  MISSING: 0
+
+=== 3. python tools/verify_changes.py --log REMEDIATION_LOG_PASS7.txt --check-claims ===
+Phantom-write detection: 16 claimed path(s)
+  PRESENT: 16
+  MISSING: 0
+  [OK] scripts/pre_commit_secret_scan.py - PRESENT
+  [OK] engine/sanitization_common.py - PRESENT
+  [OK] tests/test_sanitizer_cache_clear.py - PRESENT
+  [OK] engine/hash_chain_sealer.py - PRESENT
+  [OK] tests/test_hash_chain_cursor_leak.py - PRESENT
+  [OK] tests/test_gemini_circuit_breaker.py - PRESENT
+  [OK] engine/writeback/wazuh_proposals.py - PRESENT
+  [OK] tests/test_wazuh_timer_bound.py - PRESENT
+  [OK] docs/broker_rate_limit_analysis.md - PRESENT
+  [OK] engine/development_budget_broker.py - PRESENT
+  [OK] tests/pipeline/test_development_budget_broker.py - PRESENT
+  [OK] docs/hash_chain_crash_analysis.md - PRESENT
+  [OK] docs/fork_safety_audit.md - PRESENT
+  [OK] docs/catalog_cache_threat_model.md - PRESENT
+  [OK] engine/openrouter_catalog.py - PRESENT
+  [OK] docs/sanitizer_cache_analysis.md - PRESENT
+
+=== 4. python -m py_compile tools/verify_changes.py ===
+Exit code 0 (compilation successful)
