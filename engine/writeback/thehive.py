@@ -5,6 +5,7 @@ import json
 import sys
 import logging
 import re
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional, Union
@@ -83,6 +84,7 @@ class TheHiveWritebackAdapter:
     def __init__(self, session: Optional[requests.Session] = None, logger_cache: Optional[dict[str, logging.Logger]] = None):
         self._session = session
         self._logger_cache = logger_cache if logger_cache is not None else {}
+        self._logger_lock = threading.Lock()
 
     def _get_session(self) -> requests.Session:
         """Get or create a requests Session for connection pooling."""
@@ -100,19 +102,20 @@ class TheHiveWritebackAdapter:
             Configured logger instance with file handler.
         """
         cache_key = str(log_path.resolve())
-        if cache_key in self._logger_cache:
-            return self._logger_cache[cache_key]
+        with self._logger_lock:
+            if cache_key in self._logger_cache:
+                return self._logger_cache[cache_key]
 
-        logger_name = f"thehive_writeback.handoff.{log_path}"
-        logger = logging.getLogger(logger_name)
-        logger.setLevel(logging.INFO)
-        logger.propagate = False
-        logger.handlers.clear()
-        handler = logging.FileHandler(log_path, mode="a", encoding="utf-8")
-        handler.setFormatter(logging.Formatter("%(message)s"))
-        logger.addHandler(handler)
-        self._logger_cache[cache_key] = logger
-        return logger
+            logger_name = f"thehive_writeback.handoff.{log_path}"
+            logger = logging.getLogger(logger_name)
+            logger.setLevel(logging.INFO)
+            logger.propagate = False
+            logger.handlers.clear()
+            handler = logging.FileHandler(log_path, mode="a", encoding="utf-8")
+            handler.setFormatter(logging.Formatter("%(message)s"))
+            logger.addHandler(handler)
+            self._logger_cache[cache_key] = logger
+            return logger
 
     def verify_sanitization(self, payload: Any, context: str = "payload") -> None:
         """Verify that payload contains no secrets or high-entropy tokens.
@@ -189,6 +192,22 @@ class TheHiveWritebackAdapter:
             raise RuntimeError(
                 "Live TheHive writeback requires explicit WritebackAuthorization"
             )
+        # Validate the authorization before any API call: expiration, target,
+        # and parameter hash must all be checked (fail-closed).
+        if authorization.is_expired():
+            record_writeback("thehive", False)
+            raise RuntimeError("TheHive writeback authorization has expired")
+        if authorization.target != "thehive":
+            record_writeback("thehive", False)
+            raise RuntimeError(
+                f"TheHive writeback authorization target mismatch: "
+                f"{authorization.target}"
+            )
+        if not authorization.verify_parameters(payload):
+            record_writeback("thehive", False)
+            raise RuntimeError(
+                "TheHive writeback authorization parameter hash mismatch"
+            )
 
         headers = {
             "Authorization": f"Bearer {api_key}",
@@ -208,7 +227,11 @@ class TheHiveWritebackAdapter:
         if response.status_code not in [200, 201]:
             record_writeback("thehive", False)
             raise RuntimeError(f"TheHive API error: {response.status_code} - {response.text}")
-        case_id = response.json().get('id')
+        try:
+            case_id = response.json().get('id')
+        except ValueError:
+            record_writeback("thehive", False)
+            raise RuntimeError(f"TheHive API response is not valid JSON: {response.text[:200]}")
         if not case_id:
             record_writeback("thehive", False)
             raise RuntimeError("TheHive API response missing case ID")

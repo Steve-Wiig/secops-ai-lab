@@ -103,8 +103,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--min-votes",
         type=int,
-        default=1,
-        help="Minimum number of votes required for quorum (default: 1).",
+        default=3,
+        help="Minimum number of votes required for quorum (default: 3).",
     )
 
     return parser

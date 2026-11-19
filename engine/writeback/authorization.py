@@ -27,7 +27,15 @@ class Authorization(BaseModel):
     signer: str = "deterministic_policy_engine_v1"
 
     def is_expired(self) -> bool:
-        exp = datetime.fromisoformat(self.expiration.replace("Z", "+00:00"))
+        try:
+            exp = datetime.fromisoformat(self.expiration.replace("Z", "+00:00"))
+        except ValueError:
+            # Unparseable expiration: fail closed — treat as expired/invalid.
+            return True
+        # Timezone-naive expiration cannot be safely compared against an
+        # aware UTC now(). Fail closed — treat as expired.
+        if exp.tzinfo is None:
+            return True
         return datetime.now(timezone.utc) > exp
 
     def verify_parameters(self, parameters: Dict[str, Any]) -> bool:
