@@ -1,0 +1,204 @@
+================================================================================
+REMEDIATION LOG PASS 23
+================================================================================
+Date: 2026-11-18
+Role: Surgical hardening agent
+Objective: Eliminate pass-only except handlers in engine/ and overnight/ by
+          adding logging. Make silent failures visible. Do NOT change control flow.
+
+================================================================================
+STEP 1 — TARGET LIST (before edit)
+================================================================================
+
+Scan command: AST walk of all .py files under engine/ and overnight/,
+              counting ExceptHandler nodes whose body is solely ast.Pass.
+
+Before: 12 files, 18 pass-only except handlers
+
+  FILE                                               COUNT
+  ----                                               -----
+  engine/aider_development_worker.py                    3
+  engine/development_budget_broker.py                   3
+  engine/ioc_extractor.py                               1
+  engine/ledger.py                                      1
+  engine/quota_ledger.py                                1
+  engine/slm_triage_worker.py                           1
+  engine/telemetry.py                                   1
+  overnight/budget_manager.py                           1
+  overnight/code_reviewer.py                            1
+  overnight/codebase_auditor.py                         1
+  overnight/llm_client.py                               3
+  overnight/redis_state.py                              1
+  ----------------------------------------------------------------
+  TOTAL                                                18
+
+================================================================================
+STEP 2 — TRANSFORMATION RULE
+================================================================================
+
+Pattern applied uniformly:
+  except SomeException:          ->  except SomeException as e:
+      pass                              logger.warning("suppressed exception: %s", e)
+
+  except: (bare)                 ->  except Exception as e:
+      pass                              logger.warning("suppressed exception: %s", e)
+
+Rules followed:
+- If handler already binds a name (except X as e), keep that name.
+- If it does not bind a name (except X), add "as e".
+- Replace bare "pass" with logger.warning line only. No raise, no return
+  change, no control flow alteration.
+- Logger name: getLogger(__name__) — module-encoded, no filename in message.
+
+================================================================================
+STEP 3 — LOGGER PRESENCE CHECK & ADDITIONS
+================================================================================
+
+Files needing logger added (5):
+  - engine/ledger.py
+  - overnight/budget_manager.py
+  - overnight/code_reviewer.py
+  - overnight/codebase_auditor.py
+  - overnight/llm_client.py
+
+For each: added "import logging" after last top-level import, then
+          "logger = logging.getLogger(__name__)" before first module-level
+          constant/code.
+
+Files already having logger (7, no change needed):
+  - engine/aider_development_worker.py  (logger at L43)
+  - engine/development_budget_broker.py (logger at L30)
+  - engine/ioc_extractor.py             (logger at L23)
+  - engine/quota_ledger.py              (logger at L25)
+  - engine/slm_triage_worker.py         (logger at L35)
+  - engine/telemetry.py                 (logger at L7)
+  - overnight/redis_state.py            (logger at L12)
+
+================================================================================
+STEP 4 — PER-FILE CHANGES (before / after)
+================================================================================
+
+--- engine/aider_development_worker.py (3 handlers) ---
+  L254: except OSError:                 ->  except OSError as e:
+      pass                                  logger.warning("suppressed exception: %s", e)
+  L262: except OSError:                 ->  except OSError as e:
+      pass                                  logger.warning("suppressed exception: %s", e)
+  L677: except subprocess.TimeoutExpired:   ->  except subprocess.TimeoutExpired as e:
+      pass  # Process is a zombie; move on    logger.warning("suppressed exception: %s", e)  # Process is a zombie; move on
+  Logger already present. Validation: PASS.
+
+--- engine/development_budget_broker.py (3 handlers) ---
+  L130: except FileNotFoundError:         ->  except FileNotFoundError as e:
+      pass                                    logger.warning("suppressed exception: %s", e)
+  L161: except OSError:                   ->  except OSError as e:
+      pass                                    logger.warning("suppressed exception: %s", e)
+  L172: except FileNotFoundError:         ->  except FileNotFoundError as e:
+      pass                                    logger.warning("suppressed exception: %s", e)
+  Logger already present. Validation: PASS.
+
+--- engine/ioc_extractor.py (1 handler) ---
+  L257: except (json.JSONDecodeError, TypeError):  ->  except (json.JSONDecodeError, TypeError) as e:
+      pass                                            logger.warning("suppressed exception: %s", e)
+  Logger already present. Validation: PASS.
+
+--- engine/ledger.py (1 handler) ---
+  L65: except NameError:                  ->  except NameError as e:
+      pass # Graceful fail if guard not defined  logger.warning("suppressed exception: %s", e) # Graceful fail if guard not defined
+  Logger ADDED (import logging + logger = getLogger(__name__)). Validation: PASS.
+
+--- engine/quota_ledger.py (1 handler) ---
+  L385: except Exception:                   ->  except Exception as e:
+      # Observability must never cause...     # Observability must never cause...
+      pass                                    logger.warning("suppressed exception: %s", e)
+  Logger already present. Validation: PASS.
+
+--- engine/slm_triage_worker.py (1 handler) ---
+  L346: except KeyboardInterrupt:           ->  except KeyboardInterrupt as e:
+      pass                                    logger.warning("suppressed exception: %s", e)
+  Logger already present. Validation: PASS.
+
+--- engine/telemetry.py (1 handler) ---
+  L54: except OSError: pass                 ->  except OSError as e:
+                                                    logger.warning("suppressed exception: %s", e)
+  Logger already present. Validation: PASS.
+
+--- overnight/budget_manager.py (1 handler) ---
+  L109: except (json.JSONDecodeError, ValueError):  ->  except (json.JSONDecodeError, ValueError) as e:
+      pass                                            logger.warning("suppressed exception: %s", e)
+  Logger ADDED. Validation: PASS.
+
+--- overnight/codebase_auditor.py (1 handler) ---
+  L100: except SyntaxError:               ->  except SyntaxError as e:
+      pass                                    logger.warning("suppressed exception: %s", e)
+  Logger ADDED. Validation: PASS.
+
+--- overnight/code_reviewer.py (1 handler) ---
+  L310: except json.JSONDecodeError:      ->  except json.JSONDecodeError as e:
+      pass                                    logger.warning("suppressed exception: %s", e)
+  Logger ADDED. Validation: PASS.
+
+--- overnight/llm_client.py (3 handlers) ---
+  L171: except (ValueError, TypeError):     ->  except (ValueError, TypeError) as e:
+      pass                                      logger.warning("suppressed exception: %s", e)
+  L260: except (json.JSONDecodeError, KeyError):  ->  except (json.JSONDecodeError, KeyError) as e:
+      pass                                          logger.warning("suppressed exception: %s", e)
+  L539: except: (bare except)               ->  except Exception as e:
+      pass                                      logger.warning("suppressed exception: %s", e)
+  Logger ADDED. Validation: PASS.
+
+--- overnight/redis_state.py (1 handler) ---
+  L104: except RuntimeError:                ->  except RuntimeError as e:
+      # Not held by this thread...          # Not held by this thread...
+      pass                                    logger.warning("suppressed exception: %s", e)
+  Logger already present. Validation: PASS.
+
+================================================================================
+STEP 4 — VALIDATION RESULTS (all files)
+================================================================================
+
+  FILE                                      py_compile   ast.parse
+  ----                                      ----------   ---------
+  engine/aider_development_worker.py        PASS         PASS
+  engine/development_budget_broker.py       PASS         PASS
+  engine/ioc_extractor.py                   PASS         PASS
+  engine/ledger.py                          PASS         PASS
+  engine/quota_ledger.py                    PASS         PASS
+  engine/slm_triage_worker.py               PASS         PASS
+  engine/telemetry.py                       PASS         PASS
+  overnight/budget_manager.py               PASS         PASS
+  overnight/code_reviewer.py                PASS         PASS
+  overnight/codebase_auditor.py             PASS         PASS
+  overnight/llm_client.py                   PASS         PASS
+  overnight/redis_state.py                  PASS         PASS
+  ----------------------------------------------------------------
+  ALL 12 FILES: PASS
+
+Backups created as <name>.bak for each file (gitignored).
+No source files outside engine/ and overnight/ were modified.
+No new source files were created.
+
+================================================================================
+STEP 5 — BEFORE / AFTER COUNT
+================================================================================
+
+  DIRECTORY   BEFORE  AFTER
+  ---------   ------  -----
+  engine/         12      0
+  overnight/       6      0
+  ---------   ------  -----
+  TOTAL           18      0
+
+All 18 pass-only except handlers in engine/ and overnight/ have been
+transformed to log the suppressed exception. Zero remain.
+
+================================================================================
+NOTE ON RUNTIME VERIFICATION
+================================================================================
+
+Runtime verification (importing modules, exercising code paths) is deferred
+to the Linux VM where dependencies are installed. On this host, only static
+validation (py_compile + ast.parse) was performed, which all passed.
+
+================================================================================
+END OF REMEDIATION_LOG_PASS23.txt
+================================================================================

@@ -251,16 +251,16 @@ def _cleanup_aider_artifacts(repo_root: Path) -> None:
         try:
             if target.is_file() or target.is_symlink():
                 target.unlink()
-        except OSError:
-            pass
+        except OSError as e:
+            logger.warning("suppressed exception: %s", e)
 
     for name in AIDER_ARTIFACT_DIRS:
         target = repo_root / name
         try:
             if target.is_dir() and not target.is_symlink():
                 shutil.rmtree(target)
-        except OSError:
-            pass
+        except OSError as e:
+            logger.warning("suppressed exception: %s", e)
 
 
 def _is_clean_worktree(repo_root: Path) -> bool:
@@ -674,8 +674,8 @@ def run_aider_worker(
                                 process.kill()
                                 try:
                                     process.wait(timeout=5)
-                                except subprocess.TimeoutExpired:
-                                    pass  # Process is a zombie; move on
+                                except subprocess.TimeoutExpired as e:
+                                    logger.warning("suppressed exception: %s", e)  # Process is a zombie; move on
                             
                             while True:
                                 try:

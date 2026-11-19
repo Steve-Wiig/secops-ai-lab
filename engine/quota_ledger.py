@@ -382,9 +382,9 @@ def record_usage(adapter_id: str, tokens_used: int, db_path: Optional[str] = Non
                 try:
                     remaining = max(0, daily_limit - new_total)
                     record_quota_consumption(tokens_used, adapter_id, remaining)
-                except Exception:
+                except Exception as e:
                     # Observability must never cause a usage recording to fail.
-                    pass
+                    logger.warning("suppressed exception: %s", e)
     except sqlite3.Error as e:
         raise QuotaLedgerError(f"Database error during usage recording: {e}") from e
 

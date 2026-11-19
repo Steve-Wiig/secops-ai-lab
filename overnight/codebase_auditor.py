@@ -11,6 +11,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 ROOT = Path(__file__).resolve().parent.parent
 TARGET_DIRS = ["engine", "orchestrator", "memory", "tools"]
 
@@ -97,8 +101,8 @@ class Auditor:
                     # Convert path to module name (e.g., engine/queue_manager.py -> engine.queue_manager)
                     mod_name = str(py_file.relative_to(ROOT)).replace('/', '.').replace('.py', '')
                     actual_exports[mod_name] = exports
-                except SyntaxError:
-                    pass
+                except SyntaxError as e:
+                    logger.warning("suppressed exception: %s", e)
 
         # Check test imports
         test_dir = ROOT / "tests"

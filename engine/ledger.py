@@ -17,6 +17,10 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 #: Current schema version emitted by this codebase. Existing ledger
 #: readers must be able to reject versions newer than this value.
 SCHEMA_VERSION: int = 2
@@ -62,8 +66,8 @@ class LedgerEvent:
         # P0 Guard: Enforce human verification on LedgerEvent creation
         try:
             _p0_human_gate(vars(self))
-        except NameError:
-            pass # Graceful fail if guard not defined
+        except NameError as e:
+            logger.warning("suppressed exception: %s", e) # Graceful fail if guard not defined
         """Validate invariants that must hold for any newly created event."""
         if not isinstance(self.type, LedgerEventType):
             raise ValueError("type must be a valid LedgerEventType")

@@ -343,8 +343,8 @@ if __name__ == "__main__":
     config = WorkerConfig(db=args.db, lease=args.lease, max_retries=args.max_retries, base_delay=args.base_delay)
     try:
         run_worker(config)
-    except KeyboardInterrupt:
-        pass
+    except KeyboardInterrupt as e:
+        logger.warning("suppressed exception: %s", e)
     except Exception as e:
         logger.error(f"Worker failed: {e}", exc_info=True)
         raise RuntimeError('Worker failed') from e

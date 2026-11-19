@@ -30,6 +30,10 @@ from pathlib import Path
 from typing import Dict, Optional
 import fcntl
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 ROOT = Path(__file__).resolve().parent.parent
 USAGE_FILE = ROOT / "overnight" / "api_usage.json"
 LOCK_FILE = ROOT / "overnight" / "api_usage.lock"
@@ -106,8 +110,8 @@ class APIBudgetManager:
                     for provider, timestamps in data.items():
                         usage[provider] = deque(timestamps)  # floats from time.monotonic()
                     return usage
-                except (json.JSONDecodeError, ValueError):
-                    pass
+                except (json.JSONDecodeError, ValueError) as e:
+                    logger.warning("suppressed exception: %s", e)
             return {provider: deque() for provider in self.limits}
 
     def _save_usage(self):

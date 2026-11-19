@@ -254,8 +254,8 @@ def extract_iocs_from_text(text: str, max_text_length: int = _MAX_TEXT_LENGTH) -
         try:
             data = json.loads(text)
             text = _extract_alert_text_fields(data)
-        except (json.JSONDecodeError, TypeError):
-            pass
+        except (json.JSONDecodeError, TypeError) as e:
+            logger.warning("suppressed exception: %s", e)
 
     # Enforce text length limit
     if len(text) > max_text_length:

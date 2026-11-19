@@ -33,6 +33,10 @@ from pathlib import Path
 from dataclasses import dataclass, field, asdict
 from typing import List, Optional, Dict, Any
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from overnight.llm_client import (
@@ -307,8 +311,8 @@ def extract_json_from_response(response: str) -> Optional[Any]:
     response = strip_fences(response)
     try:
         return json.loads(response)
-    except json.JSONDecodeError:
-        pass
+    except json.JSONDecodeError as e:
+        logger.warning("suppressed exception: %s", e)
 
     def _clean(c):
         return re.sub(r",\s*([}\]])", r"\1", c)

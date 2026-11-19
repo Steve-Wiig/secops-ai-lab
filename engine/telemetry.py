@@ -51,7 +51,8 @@ class TelemetryWriter:
             if self.outbox_dir.exists():
                 for f in self.outbox_dir.iterdir():
                     if f.is_file(): total += f.stat().st_size
-        except OSError: pass
+        except OSError as e:
+            logger.warning("suppressed exception: %s", e)
         return total
 
     def _enforce_cap(self, event=None):

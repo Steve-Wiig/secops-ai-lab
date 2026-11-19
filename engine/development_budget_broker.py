@@ -127,8 +127,8 @@ class DevelopmentBudgetBroker:
         self.socket_path.parent.mkdir(parents=True, exist_ok=True)
         try:
             self.socket_path.unlink()
-        except FileNotFoundError:
-            pass
+        except FileNotFoundError as e:
+            logger.warning("suppressed exception: %s", e)
 
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         server.bind(str(self.socket_path))
@@ -158,8 +158,8 @@ class DevelopmentBudgetBroker:
         if self._server is not None:
             try:
                 self._server.close()
-            except OSError:
-                pass
+            except OSError as e:
+                logger.warning("suppressed exception: %s", e)
             self._server = None
 
         if self._thread is not None:
@@ -169,8 +169,8 @@ class DevelopmentBudgetBroker:
         if self.socket_path is not None:
             try:
                 self.socket_path.unlink()
-            except FileNotFoundError:
-                pass
+            except FileNotFoundError as e:
+                logger.warning("suppressed exception: %s", e)
 
     def _serve(self) -> None:
         """Accept and handle connections until `stop()` is called.

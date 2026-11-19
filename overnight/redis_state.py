@@ -101,9 +101,9 @@ class SwarmState:
         else:
             try:
                 self._local_lock.release()
-            except RuntimeError:
+            except RuntimeError as e:
                 # Not held by this thread — best effort.
-                pass
+                logger.warning("suppressed exception: %s", e)
 
     # --- CIRCUIT BREAKER (Protects API quota from broken models) ---
     def record_model_failure(self, model_name: str):

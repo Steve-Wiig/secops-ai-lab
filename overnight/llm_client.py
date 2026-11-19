@@ -41,6 +41,10 @@ except ImportError:
 
 from overnight.openrouter_quota import check_quota_or_raise
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 # ============================================================
 # CONFIGURATION
 # ============================================================
@@ -168,8 +172,8 @@ def _estimate_params(name, model_id):
     if matches:
         try:
             return max(float(m) for m in matches)
-        except (ValueError, TypeError):
-            pass
+        except (ValueError, TypeError) as e:
+            logger.warning("suppressed exception: %s", e)
 
     return 10  # Unknown, rank low
 
@@ -257,8 +261,8 @@ def get_fallback_list(api_key: str) -> list[str]:
                 _fallback_list = cache["models"]
                 _current_model = _fallback_list[0] if _fallback_list else DEFAULT_FALLBACK[0]
                 return _fallback_list
-        except (json.JSONDecodeError, KeyError):
-            pass
+        except (json.JSONDecodeError, KeyError) as e:
+            logger.warning("suppressed exception: %s", e)
 
     # Discover fresh
     models = discover_free_models(api_key)
@@ -536,8 +540,8 @@ def get_groq_models(api_key: str) -> list[str]:
             cache = json.loads(GROQ_CACHE_FILE.read_text())
             if time.time() - cache.get("timestamp", 0) < CACHE_TTL:
                 return cache["models"]
-        except:
-            pass
+        except Exception as e:
+            logger.warning("suppressed exception: %s", e)
 
     models = discover_groq_models(api_key)
     if models:
