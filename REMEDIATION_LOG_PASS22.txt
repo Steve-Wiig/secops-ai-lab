@@ -1,0 +1,169 @@
+================================================================================
+REMEDIATION LOG PASS 22
+================================================================================
+Date: 2026-11-18
+Scope: Garbage cleanup + swallow-site inventory + quality gate cross-reference
+
+================================================================================
+TASK 1 — DELETED GARBAGE FILES
+================================================================================
+
+Verification: All 3 files confirmed present via `git ls-files` before deletion.
+
+  FILE                         STATUS
+  ------                       ------
+  main()                       DELETED (was tracked, now removed)
+  scripts/install_memory.sh    DELETED (was tracked, now removed)
+  scripts/session_memory.py    DELETED (was tracked, now removed)
+
+No __init__.py files were deleted. No docs/ files were deleted.
+All deletions staged via `git add -A`.
+
+================================================================================
+TASK 2 — SWALLOW-SITE INVENTORY (read-only)
+================================================================================
+
+Command: python tools/verify_changes.py --ast-scan --json
+Result: 35 pass-only except handler(s) found, ALL UNJUSTIFIED, 0 justified.
+
+Prioritized table sorted by count descending:
+
+  #  PATH                                          COUNT  BUCKET
+  --  ----                                          -----  ------
+   1  tools/vector_partition_index_check.py         5      (b) tools/
+   2  engine/aider_development_worker.py            3      (a) engine/
+   3  engine/development_budget_broker.py           3      (a) engine/
+   4  overnight/llm_client.py                       3      (a) overnight/
+   5  scripts/pre_commit_secret_scan.py             3      (b) tools/
+   6  tools/diagnostics/analyze_escalations_readonly_v2.py  2  (b) tools/
+   7  engine/ioc_extractor.py                       1      (a) engine/
+   8  engine/ledger.py                              1      (a) engine/
+   9  engine/quota_ledger.py                        1      (a) engine/
+  10  engine/slm_triage_worker.py                   1      (a) engine/
+  11  engine/telemetry.py                           1      (a) engine/
+  12  overnight/budget_manager.py                   1      (a) overnight/
+  13  overnight/codebase_auditor.py                 1      (a) overnight/
+  14  overnight/code_reviewer.py                    1      (a) overnight/
+  15  overnight/redis_state.py                      1      (a) overnight/
+  16  tools/context_loader.py                       1      (b) tools/
+  17  tools/dashboard.py                            1      (b) tools/
+  18  tools/llm_analyze.py                          1      (b) tools/
+  19  tools/review_queue.py                         1      (b) tools/
+  20  tools/diagnostics/analyze_escalations_readonly_v3.py  1  (b) tools/
+  21  tools/diagnostics/audit_dashboard_readonly.py 1      (b) tools/
+  22  tools/web_ui/server.py                        1      (b) tools/
+
+BUCKET TOTALS:
+  (a) engine/ + overnight/  — runtime control plane, HIGHEST priority
+      Files: 12   Pass-only handlers: 18
+  (b) tools/  — diagnostic tooling, MEDIUM priority
+      Files: 10   Pass-only handlers: 17
+  (c) tests/  — lowest priority, often intentional
+      Files: 0    Pass-only handlers: 0
+      (Note: scanner excludes tests/ directory; no test files found)
+
+GRAND TOTAL: 22 files, 35 pass-only except handlers, all UNJUSTIFIED.
+
+Per-file detail (exception types, line numbers):
+  engine/aider_development_worker.py:
+    L254: OSError
+    L262: OSError
+    L677: subprocess.TimeoutExpired
+  engine/development_budget_broker.py:
+    L130: FileNotFoundError
+    L161: OSError
+    L172: FileNotFoundError
+  engine/ioc_extractor.py:
+    L257: tuple (json.JSONDecodeError, TypeError)
+  engine/ledger.py:
+    L65: NameError
+  engine/quota_ledger.py:
+    L385: Exception
+  engine/slm_triage_worker.py:
+    L346: KeyboardInterrupt
+  engine/telemetry.py:
+    L54: OSError
+  overnight/budget_manager.py:
+    L109: tuple (json.JSONDecodeError, ValueError)
+  overnight/codebase_auditor.py:
+    L100: SyntaxError
+  overnight/code_reviewer.py:
+    L310: json.JSONDecodeError
+  overnight/llm_client.py:
+    L171: tuple (ValueError, TypeError)
+    L260: tuple (json.JSONDecodeError, KeyError)
+    L539: bare except
+  overnight/redis_state.py:
+    L104: RuntimeError
+  scripts/pre_commit_secret_scan.py:
+    L114: re.error
+    L120: re.error
+    L168: OSError
+  tools/context_loader.py:
+    L73: tuple (OSError, UnicodeDecodeError)
+  tools/dashboard.py:
+    L172: json.JSONDecodeError
+  tools/llm_analyze.py:
+    L19: ImportError
+  tools/review_queue.py:
+    L84: OSError
+  tools/vector_partition_index_check.py:
+    L140: tuple (json.JSONDecodeError, OSError)
+    L171: tuple (ValueError, TypeError)
+    L180: tuple (ValueError, TypeError)
+    L213: ValueError
+    L221: tuple (ValueError, TypeError)
+  tools/diagnostics/analyze_escalations_readonly_v2.py:
+    L275: OSError
+    L311: sqlite3.Error
+  tools/diagnostics/analyze_escalations_readonly_v3.py:
+    L85: OSError
+  tools/diagnostics/audit_dashboard_readonly.py:
+    L27: json.JSONDecodeError
+  tools/web_ui/server.py:
+    L186: json.JSONDecodeError
+
+================================================================================
+TASK 3 — CROSS-REFERENCE WITH THE QUALITY GATE
+================================================================================
+
+File: tools/quality_gate.py
+
+Q1: Does it scan ALL files, or only staged/changed files?
+A: It scans ALL .py files in the repository via os.walk('.'), NOT just
+   staged/changed files. Every Python file under the project root is checked.
+
+Q2: Does it have an allowlist of justified swallow sites?
+A: NO. There is no allowlist for P0 swallow sites. The P1 patterns have
+   NON_ASYNC_DIRS / NON_ASYNC_FILES / NON_ASYNC_PREFIXES exclusions, but those
+   only apply to P1 blocking-call checks, not to P0 silent-failure checks.
+   P0 patterns are checked against every file with no exclusions.
+
+Q3: Exact matching logic (the P0 regex):
+    P0_PATTERNS = [
+        (r"except\s+Exception[^:]*:\s*\n\s*pass",
+         "P0: Silent failure (except Exception: pass)"),
+    ]
+
+    This regex matches ONLY `except Exception ...:` followed by a newline
+    and indented `pass`. It does NOT match:
+      - bare `except: pass`
+      - `except OSError: pass`
+      - `except json.JSONDecodeError: pass`
+      - `except (A, B): pass`
+      - `except Exception as e: pass` (has capture var)
+      - `except BaseException: pass`
+
+    Of the 35 swallow sites found by the AST scan, only 1 matches this P0
+    pattern: engine/quota_ledger.py:385 (except Exception).
+
+CONCLUSION: Fixing all swallow sites will NOT be required to satisfy the gate
+for P0 — the gate only flags `except Exception: pass`. However, fixing only
+the `except Exception: pass` sites would leave 34 other silent-failure sites
+undetected by the gate. The gate has no allowlist, so no swallow site is
+pre-justified; every `except Exception: pass` site will trigger a P0 failure
+and block commits until fixed.
+
+================================================================================
+END OF REMEDIATION_LOG_PASS22.txt
+================================================================================
