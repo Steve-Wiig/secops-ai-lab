@@ -20,19 +20,24 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import sys
+import time
 from pathlib import Path
+from typing import Set
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from contracts.promotion_state import PromotionState
+from contracts.worker_identity import WorkerVote
 from engine.development_candidate import DevelopmentCandidate
 from engine.development_worker_dispatch import (
     DevelopmentWorkerRequest,
     dispatch_development_worker,
 )
+from engine.quorum_verifier import QuorumVerifier
 
 
 def _load_dotenv() -> None:
@@ -86,6 +91,20 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=600,
         help="Worker timeout in seconds.",
+    )
+
+    parser.add_argument(
+        "--vote",
+        action="append",
+        default=[],
+        help="Quorum vote as JSON string (worker_id, worker_class, worker_instance, execution_host, software_version, decision, task_id, signature). May be repeated.",
+    )
+
+    parser.add_argument(
+        "--min-votes",
+        type=int,
+        default=1,
+        help="Minimum number of votes required for quorum (default: 1).",
     )
 
     return parser
@@ -160,6 +179,53 @@ def main() -> int:
             f"{worker_result.model_name}"
         ),
     )
+
+    # --- Quorum gate ---
+    votes: Set[WorkerVote] = set()
+    for vote_json in args.vote:
+        try:
+            vote_data = json.loads(vote_json)
+        except json.JSONDecodeError as exc:
+            print()
+            print("[REJECTED] Invalid vote JSON:")
+            print(f"  {exc}")
+            return 1
+
+        required_fields = {
+            "worker_id", "worker_class", "worker_instance",
+            "execution_host", "software_version", "decision",
+            "task_id", "signature",
+        }
+        missing = required_fields - set(vote_data.keys())
+        if missing:
+            print()
+            print("[REJECTED] Vote missing required fields:")
+            print(f"  {', '.join(sorted(missing))}")
+            return 1
+
+        votes.add(WorkerVote(
+            worker_id=vote_data["worker_id"],
+            worker_class=vote_data["worker_class"],
+            worker_instance=vote_data["worker_instance"],
+            execution_host=vote_data["execution_host"],
+            software_version=vote_data["software_version"],
+            candidate_hash=candidate.diff_sha256,
+            decision=vote_data["decision"],
+            timestamp=time.time(),
+            task_id=vote_data["task_id"],
+            signature=vote_data["signature"],
+        ))
+
+    verifier = QuorumVerifier()
+    if not verifier.verify_quorum(votes, args.min_votes):
+        print()
+        print("[REJECTED] Quorum verification failed.")
+        print(f"  Votes provided: {len(votes)} (minimum required: {args.min_votes})")
+        print("  All votes must be for the same candidate, from unique workers, and recent.")
+        return 1
+
+    print()
+    print(f"[QUORUM] Verified {len(votes)} vote(s) for candidate {candidate.candidate_id}")
 
     out_dir = ROOT / args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
