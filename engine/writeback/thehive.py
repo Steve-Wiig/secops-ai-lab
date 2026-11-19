@@ -15,6 +15,9 @@ from engine.writeback.authorization import (
 )
 from engine.observability import record_writeback
 
+logger = logging.getLogger(__name__)
+
+
 """
 TheHive Case Writeback Adapter
 

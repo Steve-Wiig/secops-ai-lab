@@ -9,17 +9,17 @@ Covers:
 from __future__ import annotations
 
 import sys
-import types
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-# Inject a fake fcntl module so the import chain (dispatch → aider_worker →
-# budget_broker → budget_manager → fcntl) works on Windows where fcntl is
-# unavailable. This is test-only; production runs on Linux.
-if "fcntl" not in sys.modules:
-    sys.modules["fcntl"] = types.ModuleType("fcntl")
+# Stub installed only when real fcntl unavailable (Windows, minimal envs). Real module used when present to avoid poisoning other tests' session.
+try:
+    import fcntl
+except ImportError:
+    sys.modules["fcntl"] = SimpleNamespace(flock=lambda *a, **k: None)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

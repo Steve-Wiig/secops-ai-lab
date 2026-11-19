@@ -31,8 +31,10 @@ from types import SimpleNamespace
 
 import pytest
 
-# Stub fcntl for cross-platform import (Unix-only module used by budget_manager)
-if "fcntl" not in sys.modules:
+# Stub installed only when real fcntl unavailable (Windows, minimal envs). Real module used when present to avoid poisoning other tests' session.
+try:
+    import fcntl
+except ImportError:
     sys.modules["fcntl"] = SimpleNamespace(flock=lambda *a, **k: None)
 
 from engine.development_budget_broker import (

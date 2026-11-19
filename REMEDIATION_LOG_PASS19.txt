@@ -1,0 +1,281 @@
+REMEDIATION_LOG_PASS19
+====================
+Objective: Fix sys.modules module-stub pollution in tests by making stubs conditional
+on try/except ImportError (stub installed ONLY when the real module is unavailable).
+
+FILES EDITED (5):
+  - tests/test_hash_chain_cursor_leak.py
+  - tests/test_hash_chain_crash_simulation.py
+  - tests/test_embeddings.py
+  - tests/test_development_worker_e2e.py
+  - tests/pipeline/test_broker_rate_limit_load.py
+
+FILE NOT TOUCHED: tests/pipeline/test_aider_budget_shim.py (litellm stub already cleans up properly)
+
+============================================================
+PY_COMPILE RESULTS
+============================================================
+tests/test_hash_chain_cursor_leak.py: rc=0 PASS
+tests/test_hash_chain_crash_simulation.py: rc=0 PASS
+tests/test_embeddings.py: rc=0 PASS
+tests/test_development_worker_e2e.py: rc=0 PASS
+tests/pipeline/test_broker_rate_limit_load.py: rc=0 PASS
+
+ALL py_compile PASS: True
+
+============================================================
+DIFFS (.bak -> edited)
+============================================================
+--- diff for tests/test_hash_chain_cursor_leak.py ---
+--- tests/test_hash_chain_cursor_leak.py.bak
++++ tests/test_hash_chain_cursor_leak.py
+@@ -14,10 +14,15 @@
+ 
+
+ import pytest
+
+ 
+
+-# Mock psycopg2 before importing hash_chain_sealer (not installed in test env)
+
+-sys.modules["psycopg2"] = MagicMock()
+
+-sys.modules["psycopg2.extensions"] = MagicMock()
+
+-sys.modules["psycopg2.extras"] = MagicMock()
+
++# Stub installed only when real psycopg2 unavailable (Windows, minimal envs). Real module used when present to avoid poisoning other tests' session.
+
++try:
+
++    import psycopg2
+
++    import psycopg2.extensions
+
++    import psycopg2.extras
+
++except ImportError:
+
++    sys.modules["psycopg2"] = MagicMock()
+
++    sys.modules["psycopg2.extensions"] = MagicMock()
+
++    sys.modules["psycopg2.extras"] = MagicMock()
+
+ 
+
+ from engine.hash_chain_sealer import (  # noqa: E402
+
+     create_pending_cursor,
+
+
+--- diff for tests/test_hash_chain_crash_simulation.py ---
+--- tests/test_hash_chain_crash_simulation.py.bak
++++ tests/test_hash_chain_crash_simulation.py
+@@ -53,17 +53,23 @@
+                 cursor.execute(sql, row)
+
+ 
+
+ 
+
+-sys.modules["psycopg2"] = SimpleNamespace(
+
+-    extensions=SimpleNamespace(cursor=_MockCursor),
+
+-    extras=_MockExtras,
+
+-    connect=lambda *a, **k: None,
+
+-    Error=Exception,
+
+-    ProgrammingError=Exception,
+
+-    OperationalError=Exception,
+
+-    IntegrityError=Exception,
+
+-)
+
+-sys.modules["psycopg2.extensions"] = SimpleNamespace(cursor=_MockCursor)
+
+-sys.modules["psycopg2.extras"] = _MockExtras
+
++# Stub installed only when real psycopg2 unavailable (Windows, minimal envs). Real module used when present to avoid poisoning other tests' session.
+
++try:
+
++    import psycopg2
+
++    import psycopg2.extensions
+
++    import psycopg2.extras
+
++except ImportError:
+
++    sys.modules["psycopg2"] = SimpleNamespace(
+
++        extensions=SimpleNamespace(cursor=_MockCursor),
+
++        extras=_MockExtras,
+
++        connect=lambda *a, **k: None,
+
++        Error=Exception,
+
++        ProgrammingError=Exception,
+
++        OperationalError=Exception,
+
++        IntegrityError=Exception,
+
++    )
+
++    sys.modules["psycopg2.extensions"] = SimpleNamespace(cursor=_MockCursor)
+
++    sys.modules["psycopg2.extras"] = _MockExtras
+
+ 
+
+ from engine.hash_chain_sealer import (  # noqa: E402
+
+     DEFAULT_BATCH_SIZE,
+
+
+--- diff for tests/test_embeddings.py ---
+--- tests/test_embeddings.py.bak
++++ tests/test_embeddings.py
+@@ -7,11 +7,13 @@
+ 
+
+ sys.path.insert(0, str(Path(__file__).parent.parent))
+
+ 
+
+-# CRITICAL: Mock sentence_transformers at sys.modules level BEFORE import.
+
+-# This prevents the real SentenceTransformer from loading model weights.
+
+-_mock_st = MagicMock()
+
+-_mock_st.SentenceTransformer.return_value.get_sentence_embedding_dimension.return_value = 768
+
+-sys.modules['sentence_transformers'] = _mock_st
+
++# Stub installed only when real sentence_transformers unavailable (Windows, minimal envs). Real module used when present to avoid poisoning other tests' session.
+
++try:
+
++    import sentence_transformers
+
++except ImportError:
+
++    _mock_st = MagicMock()
+
++    _mock_st.SentenceTransformer.return_value.get_sentence_embedding_dimension.return_value = 768
+
++    sys.modules['sentence_transformers'] = _mock_st
+
+ 
+
+ from memory.embeddings import EmbeddingService
+
+ 
+
+
+--- diff for tests/test_development_worker_e2e.py ---
+--- tests/test_development_worker_e2e.py.bak
++++ tests/test_development_worker_e2e.py
+@@ -9,17 +9,17 @@
+ from __future__ import annotations
+
+ 
+
+ import sys
+
+-import types
+
++from types import SimpleNamespace
+
+ from pathlib import Path
+
+ from unittest.mock import MagicMock, patch
+
+ 
+
+ import pytest
+
+ 
+
+-# Inject a fake fcntl module so the import chain (dispatch → aider_worker →
+
+-# budget_broker → budget_manager → fcntl) works on Windows where fcntl is
+
+-# unavailable. This is test-only; production runs on Linux.
+
+-if "fcntl" not in sys.modules:
+
+-    sys.modules["fcntl"] = types.ModuleType("fcntl")
+
++# Stub installed only when real fcntl unavailable (Windows, minimal envs). Real module used when present to avoid poisoning other tests' session.
+
++try:
+
++    import fcntl
+
++except ImportError:
+
++    sys.modules["fcntl"] = SimpleNamespace(flock=lambda *a, **k: None)
+
+ 
+
+ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+ 
+
+
+--- diff for tests/pipeline/test_broker_rate_limit_load.py ---
+--- tests/pipeline/test_broker_rate_limit_load.py.bak
++++ tests/pipeline/test_broker_rate_limit_load.py
+@@ -31,8 +31,10 @@
+ 
+
+ import pytest
+
+ 
+
+-# Stub fcntl for cross-platform import (Unix-only module used by budget_manager)
+
+-if "fcntl" not in sys.modules:
+
++# Stub installed only when real fcntl unavailable (Windows, minimal envs). Real module used when present to avoid poisoning other tests' session.
+
++try:
+
++    import fcntl
+
++except ImportError:
+
+     sys.modules["fcntl"] = SimpleNamespace(flock=lambda *a, **k: None)
+
+ 
+
+ from engine.development_budget_broker import (
+
+
+============================================================
+NOTES
+============================================================
+- test_hash_chain_cursor_leak.py: psycopg2/extensions/extras stubs (MagicMock) now conditional.
+- test_hash_chain_crash_simulation.py: psycopg2/extensions/extras stubs (SimpleNamespace + _MockExtras) now conditional.
+  NOTE: The crash-simulation stub shape was intentionally NOT changed to MagicMock because
+  insert_chain_links() calls the module-global execute_values() imported from psycopg2.extras,
+  and this test relies on _MockExtras.execute_values to actually insert rows into its SQLite
+  adapter. A plain MagicMock would silence those inserts and break chain-count assertions.
+  The two psycopg2 files therefore retain different stub shapes; each is now conditional so
+  no stub is installed when psycopg2 is genuinely present (no session poisoning).
+- test_embeddings.py: sentence_transformers stub (MagicMock) now conditional.
+- test_development_worker_e2e.py: fcntl stub tightened from `if not in sys.modules`
+  to try/except ImportError; stub now SimpleNamespace(flock=lambda...) with a callable flock.
+- tests/pipeline/test_broker_rate_limit_load.py: fcntl stub now conditional; flock noop preserved.
+

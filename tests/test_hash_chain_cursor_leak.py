@@ -14,10 +14,15 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-# Mock psycopg2 before importing hash_chain_sealer (not installed in test env)
-sys.modules["psycopg2"] = MagicMock()
-sys.modules["psycopg2.extensions"] = MagicMock()
-sys.modules["psycopg2.extras"] = MagicMock()
+# Stub installed only when real psycopg2 unavailable (Windows, minimal envs). Real module used when present to avoid poisoning other tests' session.
+try:
+    import psycopg2
+    import psycopg2.extensions
+    import psycopg2.extras
+except ImportError:
+    sys.modules["psycopg2"] = MagicMock()
+    sys.modules["psycopg2.extensions"] = MagicMock()
+    sys.modules["psycopg2.extras"] = MagicMock()
 
 from engine.hash_chain_sealer import (  # noqa: E402
     create_pending_cursor,

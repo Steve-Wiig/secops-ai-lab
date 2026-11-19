@@ -53,17 +53,23 @@ class _MockExtras:
                 cursor.execute(sql, row)
 
 
-sys.modules["psycopg2"] = SimpleNamespace(
-    extensions=SimpleNamespace(cursor=_MockCursor),
-    extras=_MockExtras,
-    connect=lambda *a, **k: None,
-    Error=Exception,
-    ProgrammingError=Exception,
-    OperationalError=Exception,
-    IntegrityError=Exception,
-)
-sys.modules["psycopg2.extensions"] = SimpleNamespace(cursor=_MockCursor)
-sys.modules["psycopg2.extras"] = _MockExtras
+# Stub installed only when real psycopg2 unavailable (Windows, minimal envs). Real module used when present to avoid poisoning other tests' session.
+try:
+    import psycopg2
+    import psycopg2.extensions
+    import psycopg2.extras
+except ImportError:
+    sys.modules["psycopg2"] = SimpleNamespace(
+        extensions=SimpleNamespace(cursor=_MockCursor),
+        extras=_MockExtras,
+        connect=lambda *a, **k: None,
+        Error=Exception,
+        ProgrammingError=Exception,
+        OperationalError=Exception,
+        IntegrityError=Exception,
+    )
+    sys.modules["psycopg2.extensions"] = SimpleNamespace(cursor=_MockCursor)
+    sys.modules["psycopg2.extras"] = _MockExtras
 
 from engine.hash_chain_sealer import (  # noqa: E402
     DEFAULT_BATCH_SIZE,
