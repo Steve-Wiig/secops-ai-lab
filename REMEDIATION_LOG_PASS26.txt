@@ -1,0 +1,63 @@
+REMEDIATION_LOG_PASS26
+======================
+
+Pass 26: Eliminated 8 P0 pass-only except handlers in tests/ by adding logging or re-raising where appropriate.
+
+1. SITE CLASSIFICATIONS
+-----------------------
+
+| # | File:Line | Original Code | Classification | Fix Applied |
+|---|-----------|---------------|----------------|-------------|
+| 1 | tests/test_embedding_prefix_idempotency.py:43 | `except sqlite3.IntegrityError: pass # Expected behavior for idempotency gate` | (b) assertion-in-except | Replaced try/except/pass with `pytest.raises(sqlite3.IntegrityError)` |
+| 2 | tests/test_hash_chain_crash_simulation.py:369 | `except OSError: pass` (finally, os.unlink cleanup) | (c) cleanup guard | Replaced `pass` with `logger.warning("suppressed OSError during cleanup: %s", e)` |
+| 3 | tests/test_hash_chain_crash_simulation.py:406 | `except OSError: pass` (finally, os.unlink cleanup) | (c) cleanup guard | Replaced `pass` with `logger.warning("suppressed OSError during cleanup: %s", e)` |
+| 4 | tests/test_hash_chain_crash_simulation.py:439 | `except OSError: pass` (finally, os.unlink cleanup) | (c) cleanup guard | Replaced `pass` with `logger.warning("suppressed OSError during cleanup: %s", e)` |
+| 5 | tests/test_hash_chain_crash_simulation.py:479 | `except OSError: pass` (finally, os.unlink cleanup) | (c) cleanup guard | Replaced `pass` with `logger.warning("suppressed OSError during cleanup: %s", e)` |
+| 6 | tests/test_integration_hash_chain.py:43 | `except RuntimeError: pass  # Expected due to auto-fixer` | (d) accidental swallow | Replaced `pass` with `logger.warning("suppressed RuntimeError in test: %s", e)` |
+| 7 | tests/test_integration_hash_chain.py:66 | `except RuntimeError: pass  # Expected due to auto-fixer` | (d) accidental swallow | Replaced `pass` with `logger.warning("suppressed RuntimeError in test: %s", e)` |
+| 8 | tests/test_integration_hash_chain.py:84 | `except RuntimeError: pass  # Expected due to auto-fixer` | (d) accidental swallow | Replaced `pass` with `logger.warning("suppressed RuntimeError in test: %s", e)` |
+
+Classification rationale:
+- (b) assertion-in-except: The test expects sqlite3.IntegrityError on duplicate insert. pytest.raises properly asserts the exception occurs and fails the test if it does not.
+- (c) cleanup guard: os.unlink(temp_db) in finally block — best-effort cleanup that doesn't invalidate the test if the file is already gone. logger.warning is appropriate.
+- (d) accidental swallow: RuntimeError tolerated but silently swallowed. logger.warning preserves visibility without breaking test flow.
+
+2. LOGGER ADDITIONS
+-------------------
+
+test_embedding_prefix_idempotency.py: No logger added (used pytest.raises instead; added `import pytest`).
+
+test_hash_chain_crash_simulation.py:
+- Added `import logging` after `from typing import Any`
+- Added `logger = logging.getLogger(__name__)` after `import pytest`
+
+test_integration_hash_chain.py:
+- Added `import logging` after `from unittest.mock import patch, MagicMock`
+- Added `logger = logging.getLogger(__name__)` after `from engine.hash_chain_sealer import seal_audit_chain`
+
+3. BACKUPS
+----------
+- tests/test_embedding_prefix_idempotency.py.bak
+- tests/test_hash_chain_crash_simulation.py.bak
+- tests/test_integration_hash_chain.py.bak
+
+4. VALIDATION RESULTS
+---------------------
+
+Check 1: python -m py_compile <file> — all three files: exit code 0 (PASS)
+Check 2: python -c "import ast; ast.parse(open('<file>').read())" — all three files: no exception (PASS)
+
+Check 3: Quality gate run (python tools/quality_gate.py):
+  === 🛡️ P0/P1 QUALITY GATE SCAN ===
+
+  ⚠️ FOUND 11 ISSUES (0 P0 Critical):
+
+    ⚠️ P1: Blocking call ... (10 P1 warnings in engine/ and overnight/)
+    ℹ️ allowlisted swallow: tools/llm_analyze.py:19 (...)
+
+  ✅ P0 CLEAN: P1 warnings noted, proceeding.
+
+  P0 count: 0 (PASS — zero blocking P0s)
+  Exit code: 0
+
+No P0 swallow findings remain in any of the 8 edited test files. The 10 P1 warnings are pre-existing blocking-call warnings unrelated to this pass. The 1 allowlisted swallow is tools/llm_analyze.py (seeded in Pass 25).

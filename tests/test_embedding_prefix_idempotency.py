@@ -3,6 +3,8 @@ import hashlib
 import sqlite3
 import os
 
+import pytest
+
 class TestEmbeddingPrefixIdempotency(unittest.TestCase):
     """
     Validates that semantic recall embeddings maintain prefix consistency
@@ -38,10 +40,8 @@ class TestEmbeddingPrefixIdempotency(unittest.TestCase):
         self.conn.execute("INSERT INTO case_embeddings (id, vector_blob) VALUES (?, ?)", (eid, b'\x00'))
         
         # Attempt duplicate insert
-        try:
+        with pytest.raises(sqlite3.IntegrityError):
             self.conn.execute("INSERT INTO case_embeddings (id, vector_blob) VALUES (?, ?)", (eid, b'\x01'))
-        except sqlite3.IntegrityError:
-            pass # Expected behavior for idempotency gate
         
         res = self.conn.execute("SELECT vector_blob FROM case_embeddings WHERE id = ?", (eid,)).fetchone()
         self.assertEqual(res[0], b'\x00', "State must remain unchanged on duplicate injection")

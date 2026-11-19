@@ -25,7 +25,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import logging
 import pytest
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Mock psycopg2 so engine.hash_chain_sealer can be imported (not installed)
@@ -366,8 +369,8 @@ class TestHashChainCrashSimulation:
             # Cleanup
             try:
                 os.unlink(db_path)
-            except OSError:
-                pass
+            except OSError as e:
+                logger.warning("suppressed OSError during cleanup: %s", e)
 
     def test_crash_before_first_batch_commit(self):
         """If crash occurs before any commit, no chain links are persisted."""
@@ -403,8 +406,8 @@ class TestHashChainCrashSimulation:
         finally:
             try:
                 os.unlink(db_path)
-            except OSError:
-                pass
+            except OSError as e:
+                logger.warning("suppressed OSError during cleanup: %s", e)
 
     def test_full_batch_processing_no_crash(self):
         """When no crash occurs, all rows are processed in one seal call."""
@@ -436,8 +439,8 @@ class TestHashChainCrashSimulation:
         finally:
             try:
                 os.unlink(db_path)
-            except OSError:
-                pass
+            except OSError as e:
+                logger.warning("suppressed OSError during cleanup: %s", e)
 
 
 class TestHashChainGenesisLinkage:
@@ -476,5 +479,5 @@ class TestHashChainGenesisLinkage:
         finally:
             try:
                 os.unlink(db_path)
-            except OSError:
-                pass
+            except OSError as e:
+                logger.warning("suppressed OSError during cleanup: %s", e)

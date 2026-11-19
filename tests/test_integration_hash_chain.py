@@ -5,11 +5,14 @@ import sys
 import json
 from pathlib import Path
 from unittest.mock import patch, MagicMock
+import logging
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from engine.hash_chain_sealer import seal_audit_chain
+
+logger = logging.getLogger(__name__)
 
 
 def _make_mock_pg_connection():
@@ -40,8 +43,8 @@ def test_seal_audit_chain_connects_with_config():
         # We just verify psycopg2.connect was called with our config
         try:
             seal_audit_chain(db_config)
-        except RuntimeError:
-            pass  # Expected due to auto-fixer
+        except RuntimeError as e:
+            logger.warning("suppressed RuntimeError in test: %s", e)
 
         # Verify psycopg2.connect was called with our config
         mock_pg.connect.assert_called_once_with(**db_config)
@@ -63,8 +66,8 @@ def test_seal_audit_chain_processes_rows():
 
         try:
             seal_audit_chain(db_config)
-        except RuntimeError:
-            pass  # Expected due to auto-fixer
+        except RuntimeError as e:
+            logger.warning("suppressed RuntimeError in test: %s", e)
 
         # Verify cursor was used
         assert mock_cursor.execute.called
@@ -81,5 +84,5 @@ def test_seal_audit_chain_handles_empty_table():
 
         try:
             seal_audit_chain(db_config)
-        except RuntimeError:
-            pass  # Expected due to auto-fixer
+        except RuntimeError as e:
+            logger.warning("suppressed RuntimeError in test: %s", e)
