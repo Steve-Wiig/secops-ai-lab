@@ -23,12 +23,17 @@ def _build_redis_url() -> str:
     Warns when connecting to a non-localhost Redis without TLS (rediss://)
     or a password, since credentials and data would travel in cleartext.
     """
+    from urllib.parse import quote
     url = REDIS_URL
-    if REDIS_PASSWORD and ":" not in url.split("//", 1)[-1].split("/", 1)[0]:
-        # Insert password into the URL authority section
-        if "//" in url:
-            scheme, rest = url.split("//", 1)
-            url = f"{scheme}//:{REDIS_PASSWORD}@{rest}"
+    if REDIS_PASSWORD and "//" in url:
+        scheme, rest = url.split("//", 1)
+        netloc = rest.split("/", 1)[0]
+        # Credentials are present only if the authority contains "@".
+        # The previous guard tested for ":" which is always true for host:port,
+        # so the password was NEVER injected and every connection fell back to
+        # local in-memory state (fail-open distributed locks).
+        if "@" not in netloc:
+            url = f"{scheme}//:{quote(REDIS_PASSWORD, safe='')}@{rest}"
     if not url.startswith("rediss://") and not REDIS_PASSWORD:
         host_part = url.split("//", 1)[-1].split("/", 1)[0].split("@")[-1]
         host = host_part.split(":")[0]
