@@ -54,7 +54,8 @@ class TestSoCasesEscalatePath:
         with patch.dict("os.environ", API_ENV), \
              patch("requests.post", side_effect=ConnectionError("API unreachable")):
             result = SOCasesWriteback().execute(_auth(), _incident(), PARAMS)
-        assert "recorded locally" in result
+        assert "FAILED" in result
+        assert "API unavailable" in result
 
     def test_escalate_without_api_config_raises(self):
         with patch.dict("os.environ", {"SOC_API_URL": "", "SOC_API_KEY": ""}):

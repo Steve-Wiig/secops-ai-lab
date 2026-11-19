@@ -78,8 +78,8 @@ class SOCasesWriteback:
                             "parameters": parameters,
                             "external_case_id": case_id,
                         }
-                        result = f"ESCALATE: Created case {case_id} in SO Cases (API unavailable, recorded locally)."
-                        record_writeback("so_cases", True)
+                        result = f"ESCALATE: FAILED - SO Cases API unavailable, case {case_id} not created externally."
+                        record_writeback("so_cases", False)
                         return result
                 else:
                     raise WritebackFailure(
