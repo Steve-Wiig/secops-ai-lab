@@ -75,8 +75,8 @@ def run_development_cycle(
     key_registry: WorkerKeyRegistry,
     judge_votes: List[WorkerVote],
     *,
-    safety_ok: bool = True,
-    regression_ok: bool = True,
+    safety_ok: bool = False,      # Fail-closed: must be explicitly True to proceed
+    regression_ok: bool = False,  # Fail-closed: must be explicitly True to proceed
     safety_reason: str = "",
     regression_reason: str = "",
 ) -> OrchestrationResult:
