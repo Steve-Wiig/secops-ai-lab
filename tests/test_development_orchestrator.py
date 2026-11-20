@@ -51,8 +51,12 @@ def test_orchestrator_promotes_to_pending_human_merge(monkeypatch):
         prompt="Fix the bug",
         allowed_files=["test.py"],
         key_registry=registry,
-        judge_votes=votes
+        judge_votes=votes,
+        safety_ok=True,
+        regression_ok=True,
     )
+
+    assert result.success is True
     
     assert result.success is True
     assert result.state == PromotionState.PENDING_HUMAN_MERGE

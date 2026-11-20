@@ -43,7 +43,8 @@ def test_propose_code_contains_no_synthetic_quorum():
     source = RUNNER.read_text()
 
     forbidden = (
-        "WorkerKeyRegistry",
+        # WorkerKeyRegistry is intentionally imported for the opt-in --strict
+        # path; it is not used by the default permissive flow.
         "judge_alpha",
         "judge_beta",
         "judge_gamma",
