@@ -1,0 +1,173 @@
+"""
+SOC Triage Pipeline: Wazuh alert → LLM triage → TheHive case.
+
+Exposes a single callable function: triage_alert(alert_dict) -> str
+"""
+
+import json
+import logging
+import os
+from typing import Any
+
+from engine.inference_service import InferenceService
+from engine.model_registry import ModelRouter
+from engine.writeback.thehive import TheHiveWritebackAdapter, create_adapter
+from engine.writeback.authorization import (
+    WritebackAuthorization,
+    create_authorization,
+)
+
+logger = logging.getLogger(__name__)
+
+REQUIRED_ALERT_FIELDS = [
+    ("rule", "id"),
+    ("rule", "description"),
+    ("timestamp",),
+    ("agent", "name"),
+    ("data", "srcip"),
+]
+
+LLM_REQUIRED_KEYS = {"severity", "summary", "recommended_action", "iocs"}
+
+THEHIVE_URL = os.getenv("THEHIVE_URL", "http://localhost:9000")
+THEHIVE_API_KEY = os.getenv("THEHIVE_API_KEY", "")
+
+
+def _get_nested(alert_dict: dict, keys: tuple) -> Any:
+    """Retrieve a nested value from alert_dict using a tuple of keys."""
+    val = alert_dict
+    for key in keys:
+        if not isinstance(val, dict) or key not in val:
+            return None
+        val = val[key]
+    return val
+
+
+def _validate_alert(alert_dict: dict) -> None:
+    """Validate that alert_dict contains all required Wazuh fields.
+
+    Raises:
+        RuntimeError: If any required field is missing.
+    """
+    for keys in REQUIRED_ALERT_FIELDS:
+        if _get_nested(alert_dict, keys) is None:
+            field_path = ".".join(keys)
+            raise RuntimeError(f"Missing required alert field: {field_path}")
+
+
+def _build_llm_prompt(alert_dict: dict) -> str:
+    """Build a constrained prompt for LLM triage of a Wazuh alert."""
+    alert_fields = {
+        "rule_id": _get_nested(alert_dict, ("rule", "id")),
+        "rule_description": _get_nested(alert_dict, ("rule", "description")),
+        "timestamp": _get_nested(alert_dict, ("timestamp",)),
+        "agent_name": _get_nested(alert_dict, ("agent", "name")),
+        "src_ip": _get_nested(alert_dict, ("data", "srcip")),
+    }
+    prompt = (
+        "You are a SOC triage analyst. Analyze the following Wazuh alert and "
+        "return ONLY a JSON object with these keys: severity (string: "
+        "low/medium/high/critical), summary (string), recommended_action "
+        "(string), iocs (array of strings).\n\n"
+        "Alert fields:\n"
+        f"{json.dumps(alert_fields, indent=2)}\n\n"
+        "Output format (JSON only, no markdown):\n"
+        '{\n  "severity": "medium",\n  "summary": "Brief summary of the alert",\n'
+        '  "recommended_action": "Recommended action",\n  "iocs": []\n}\n\n'
+        "Max 500 tokens. Temperature 0.1."
+    )
+    return prompt
+
+
+def _parse_llm_response(raw_output: str) -> dict:
+    """Parse and validate the LLM triage response.
+
+    Raises:
+        RuntimeError: If the response is invalid JSON or missing required keys.
+    """
+    try:
+        triage = json.loads(raw_output)
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise RuntimeError("LLM_TRIAGE_PARSE_FAILED") from exc
+
+    if not isinstance(triage, dict):
+        raise RuntimeError("LLM_TRIAGE_PARSE_FAILED")
+
+    missing = LLM_REQUIRED_KEYS - set(triage.keys())
+    if missing:
+        raise RuntimeError("LLM_TRIAGE_PARSE_FAILED")
+
+    return triage
+
+
+def triage_alert(alert_dict: dict) -> str:
+    """Triage a Wazuh alert through LLM analysis and create a TheHive case.
+
+    Args:
+        alert_dict: Wazuh alert dictionary with nested rule, agent, data fields.
+
+    Returns:
+        TheHive case ID string.
+
+    Raises:
+        RuntimeError: If validation fails, LLM parsing fails, or API call fails.
+    """
+    # 1. Validate alert fields (fail closed)
+    _validate_alert(alert_dict)
+
+    rule_id = _get_nested(alert_dict, ("rule", "id"))
+    rule_description = _get_nested(alert_dict, ("rule", "description"))
+    agent_name = _get_nested(alert_dict, ("agent", "name"))
+    src_ip = _get_nested(alert_dict, ("data", "srcip"))
+
+    # 2. Call local LLM for triage
+    prompt = _build_llm_prompt(alert_dict)
+    router = ModelRouter()
+    service = InferenceService(router)
+    result = service.generate(prompt, role="triage", scope="soc")
+
+    # 3. Parse LLM response (fail closed on invalid output)
+    triage = _parse_llm_response(result.raw_output)
+
+    severity = triage["severity"]
+    summary = triage["summary"]
+    recommended_action = triage["recommended_action"]
+    iocs = triage["iocs"]
+
+    # 4. Build TheHive case payload
+    payload = {
+        "title": f"[{severity}] {rule_description}",
+        "description": (
+            f"{summary}\n\nRecommended action: {recommended_action}\n\n"
+            f"Raw alert:\n{json.dumps(alert_dict, indent=2)}"
+        ),
+        "tags": ["wazuh", "auto-triage", severity],
+        "customFields": {
+            "src_ip": src_ip,
+            "agent_name": agent_name,
+            "rule_id": rule_id,
+            "llm_model_used": result.model_id,
+            "iocs": iocs,
+        },
+    }
+
+    # 5. Create WritebackAuthorization and call TheHive API
+    authorization = create_authorization(
+        decision_id=str(rule_id),
+        incident_id=str(rule_id),
+        action="ENRICH",
+        target="thehive",
+        parameters=payload,
+        ttl_minutes=5,
+    )
+
+    adapter = create_adapter()
+    case_id = adapter.call_thehive_api(
+        url=THEHIVE_URL,
+        api_key=THEHIVE_API_KEY,
+        payload=payload,
+        authorization=authorization,
+    )
+
+    # 6. Return case ID
+    return case_id
