@@ -78,6 +78,23 @@ _LOGGER_CACHE: dict[str, logging.Logger] = {}
 _SESSION: Optional[requests.Session] = None
 
 
+def close_loggers() -> None:
+    """Close and remove all cached FileHandler instances.
+
+    Safe to call multiple times; subsequent calls are no-ops.
+    """
+    global _LOGGER_CACHE
+    for logger in list(_LOGGER_CACHE.values()):
+        for handler in list(logger.handlers):
+            if isinstance(handler, logging.FileHandler):
+                try:
+                    handler.close()
+                except Exception as e:
+                    logger.debug(f"close_loggers handler close failed: {e}")
+                logger.removeHandler(handler)
+    _LOGGER_CACHE.clear()
+
+
 class TheHiveWritebackAdapter:
     """Class-based adapter for TheHive case writeback with isolated session and logger state."""
 

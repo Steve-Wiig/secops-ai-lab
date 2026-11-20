@@ -108,6 +108,21 @@ from typing import Dict, Any
 
 _HTTP_SESSION = requests.Session()
 
+
+def close_session() -> None:
+    """Close the module-level HTTP session if open.
+
+    Safe to call multiple times; subsequent calls are no-ops.
+    """
+    global _HTTP_SESSION
+    if _HTTP_SESSION is not None:
+        try:
+            _HTTP_SESSION.close()
+        except Exception:
+            logger.exception("so_cases_close_session_failed")
+        finally:
+            _HTTP_SESSION = None
+
 def sanitize_input(data: Any) -> Dict[str, Any]:
     """Sanitize input data."""
     if not isinstance(data, dict):

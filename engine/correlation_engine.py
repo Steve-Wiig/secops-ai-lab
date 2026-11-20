@@ -1,5 +1,7 @@
 
 from engine.ledger_integration import IncidentLedgerBridge
+from contracts.incident_context import IncidentContext, IncidentEntities
+from datetime import datetime, timezone
 import time
 import json
 import uuid
@@ -19,8 +21,19 @@ class CorrelationState:
     alerts: List[Any] = field(default_factory=list)
     
     def add_events(self, events: List[Any]) -> List[Any]:
-        self._incidents.extend(events)
-        return self._incidents
+        """Wrap raw events into IncidentContext objects for downstream consumers."""
+        incidents: List[IncidentContext] = []
+        now = datetime.now(timezone.utc)
+        for event in events:
+            incident = IncidentContext(
+                first_seen=now,
+                last_seen=now,
+                alerts=[event],
+                entities=IncidentEntities(),
+            )
+            self._incidents.append(incident)
+            incidents.append(incident)
+        return incidents
         
     def get_incidents(self) -> List[Any]:
         return self._incidents

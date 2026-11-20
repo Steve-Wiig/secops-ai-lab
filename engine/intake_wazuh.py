@@ -118,6 +118,21 @@ def _get_connection() -> sqlite3.Connection:
     return _connection
 
 
+def close_connection() -> None:
+    """Close the cached module-level SQLite connection if open.
+
+    Safe to call multiple times; subsequent calls are no-ops.
+    """
+    global _connection
+    if _connection is not None:
+        try:
+            _connection.close()
+        except Exception:
+            logger.exception("intake_wazuh_close_connection_failed")
+        finally:
+            _connection = None
+
+
 def _init_audit_table(conn: sqlite3.Connection) -> None:
     """Create the audit_log table if it does not already exist."""
     conn.execute("""
