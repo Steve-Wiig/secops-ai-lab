@@ -16,6 +16,7 @@ from engine.writeback.authorization import (
     WritebackAuthorization,
     create_authorization,
 )
+from engine.observability import record_writeback, correlation_context
 
 logger = logging.getLogger(__name__)
 
@@ -121,124 +122,164 @@ def triage_alert(alert_dict: dict) -> str:
     Raises:
         RuntimeError: If validation fails, LLM parsing fails, or API call fails.
     """
-    # 1. Validate alert fields (fail closed)
-    _validate_alert(alert_dict)
+    # Use correlation context for request tracing
+    with correlation_context() as correlation_id:
+        # 1. Validate alert fields (fail closed)
+        _validate_alert(alert_dict)
 
-    rule_id = _get_nested(alert_dict, ("rule", "id"))
-    rule_description = _get_nested(alert_dict, ("rule", "description"))
-    agent_name = _get_nested(alert_dict, ("agent", "name"))
-    src_ip = _get_nested(alert_dict, ("data", "srcip"))
+        rule_id = _get_nested(alert_dict, ("rule", "id"))
+        rule_description = _get_nested(alert_dict, ("rule", "description"))
+        agent_name = _get_nested(alert_dict, ("agent", "name"))
+        src_ip = _get_nested(alert_dict, ("data", "srcip"))
 
-    # 2. Call local LLM for triage
-    prompt = _build_llm_prompt(alert_dict)
-    router = ModelRouter()
-    service = InferenceService(router)
-    result = service.generate(prompt, role="triage", scope="soc")
+        # 2. Call local LLM for triage
+        prompt = _build_llm_prompt(alert_dict)
+        router = ModelRouter()
+        service = InferenceService(router)
+        result = service.generate(prompt, role="triage", scope="soc")
 
-    # 3. Parse LLM response (fail closed on invalid output)
-    triage = _parse_llm_response(result.raw_output)
+        # 3. Parse LLM response (fail closed on invalid output)
+        triage = _parse_llm_response(result.raw_output)
 
-    severity = triage["severity"]
-    summary = triage["summary"]
-    recommended_action = triage["recommended_action"]
-    iocs = triage["iocs"]
+        severity = triage["severity"]
+        summary = triage["summary"]
+        recommended_action = triage["recommended_action"]
+        iocs = triage["iocs"]
 
-    # Optional YARA rule (best-effort, never blocks triage)
-    yara_rule = triage.get("yara_rule")
+        # Optional YARA rule (best-effort, never blocks triage)
+        yara_rule = triage.get("yara_rule")
 
-    # 4. Build TheHive case payload
-    payload = {
-        "title": f"[{severity}] {rule_description}",
-        "description": (
-            f"{summary}\n\nRecommended action: {recommended_action}\n\n"
-            f"Raw alert:\n{json.dumps(alert_dict, indent=2)}"
-        ),
-        "tags": ["wazuh", "auto-triage", severity],
-        "customFields": {
-            "src_ip": src_ip,
-            "agent_name": agent_name,
-            "rule_id": rule_id,
-            "llm_model_used": result.model_id,
-            "iocs": iocs,
-        },
-    }
+        # 4. Build TheHive case payload
+        payload = {
+            "title": f"[{severity}] {rule_description}",
+            "description": (
+                f"{summary}\n\nRecommended action: {recommended_action}\n\n"
+                f"Raw alert:\n{json.dumps(alert_dict, indent=2)}"
+            ),
+            "tags": ["wazuh", "auto-triage", severity],
+            "customFields": {
+                "src_ip": src_ip,
+                "agent_name": agent_name,
+                "rule_id": rule_id,
+                "llm_model_used": result.model_id,
+                "iocs": iocs,
+            },
+        }
 
-    # 5. Create WritebackAuthorization and call TheHive API
-    authorization = create_authorization(
-        decision_id=str(rule_id),
-        incident_id=str(rule_id),
-        action="ENRICH",
-        target="thehive",
-        parameters=payload,
-        ttl_minutes=5,
-    )
-
-    adapter = create_adapter()
-    case_id = adapter.call_thehive_api(
-        url=THEHIVE_URL,
-        api_key=THEHIVE_API_KEY,
-        payload=payload,
-        authorization=authorization,
-    )
-
-    # 7. Best-effort YARA observable attachment (never blocks triage)
-    if yara_rule:
-        _is_valid = (
-            isinstance(yara_rule, str)
-            and len(yara_rule) <= 2000
-            and yara_rule.startswith("rule ")
-            and "strings:" in yara_rule
-            and "condition:" in yara_rule
+        # 5. Create WritebackAuthorization and call TheHive API
+        authorization = create_authorization(
+            decision_id=str(rule_id),
+            incident_id=str(rule_id),
+            action="ENRICH",
+            target="thehive",
+            parameters=payload,
+            ttl_minutes=5,
         )
-        if _is_valid:
-            try:
-                adapter.create_observable(
-                    case_id=case_id,
-                    data_type="yara",
-                    data=yara_rule,
-                )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "Failed to attach YARA observable to case %s: %s",
-                    case_id,
-                    exc,
-                )
-        else:
-            logger.warning(
-                "Invalid YARA rule skipped for case %s: must start with "
-                "'rule ', contain 'strings:' and 'condition:', and be "
-                "max 2000 chars",
-                case_id,
+
+        adapter = create_adapter()
+        try:
+            case_id = adapter.call_thehive_api(
+                url=THEHIVE_URL,
+                api_key=THEHIVE_API_KEY,
+                payload=payload,
+                authorization=authorization,
             )
 
-    # 8. Best-effort Wazuh rule observable attachment (never blocks triage)
-    wazuh_rule = triage.get("wazuh_rule")
-    if wazuh_rule:
-        _is_wazuh_valid = (
-            isinstance(wazuh_rule, str)
-            and wazuh_rule.startswith("<rule")
-            and "</rule>" in wazuh_rule
-            and "<level>" in wazuh_rule
-        )
-        if _is_wazuh_valid:
-            try:
-                adapter.create_observable(
-                    case_id=case_id,
-                    data_type="wazuh-rule",
-                    data=wazuh_rule,
-                )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "Failed to attach Wazuh rule observable to case %s: %s",
-                    case_id,
-                    exc,
-                )
-        else:
-            logger.warning(
-                "Invalid Wazuh rule skipped for case %s: must start with "
-                "'<rule', contain '</rule>', and contain '<level>' tag",
-                case_id,
+            # INFO audit log for case creation with correlation ID
+            logger.info(
+                "thehive_case_created",
+                extra={
+                    "correlation_id": correlation_id,
+                    "case_id": case_id,
+                    "severity": severity,
+                    "rule_id": rule_id,
+                    "src_ip": src_ip,
+                    "agent_name": agent_name,
+                    "llm_model": result.model_id,
+                },
             )
 
-    # 9. Return case ID
-    return case_id
+            # 7. Best-effort YARA observable attachment (never blocks triage)
+            yara_attached = False
+            if yara_rule:
+                _is_valid = (
+                    isinstance(yara_rule, str)
+                    and len(yara_rule) <= 2000
+                    and yara_rule.startswith("rule ")
+                    and "strings:" in yara_rule
+                    and "condition:" in yara_rule
+                )
+                if _is_valid:
+                    try:
+                        adapter.create_observable(
+                            case_id=case_id,
+                            data_type="yara",
+                            data=yara_rule,
+                        )
+                        yara_attached = True
+                        record_writeback("thehive_observable", True)
+                    except Exception as exc:  # noqa: BLE001
+                        record_writeback("thehive_observable", False)
+                        logger.warning(
+                            "Failed to attach YARA observable to case %s: %s",
+                            case_id,
+                            exc,
+                            exc_info=True,
+                        )
+                else:
+                    logger.warning(
+                        "Invalid YARA rule skipped for case %s: must start with "
+                        "'rule ', contain 'strings:' and 'condition:', and be "
+                        "max 2000 chars",
+                        case_id,
+                    )
+
+            # 8. Best-effort Wazuh rule observable attachment (never blocks triage)
+            wazuh_attached = False
+            wazuh_rule = triage.get("wazuh_rule")
+            if wazuh_rule:
+                _is_wazuh_valid = (
+                    isinstance(wazuh_rule, str)
+                    and wazuh_rule.startswith("<rule")
+                    and "</rule>" in wazuh_rule
+                    and "<level>" in wazuh_rule
+                )
+                if _is_wazuh_valid:
+                    try:
+                        adapter.create_observable(
+                            case_id=case_id,
+                            data_type="wazuh-rule",
+                            data=wazuh_rule,
+                        )
+                        wazuh_attached = True
+                        record_writeback("thehive_observable", True)
+                    except Exception as exc:  # noqa: BLE001
+                        record_writeback("thehive_observable", False)
+                        logger.warning(
+                            "Failed to attach Wazuh rule observable to case %s: %s",
+                            case_id,
+                            exc,
+                            exc_info=True,
+                        )
+                else:
+                    logger.warning(
+                        "Invalid Wazuh rule skipped for case %s: must start with "
+                        "'<rule', contain '</rule>', and contain '<level>' tag",
+                        case_id,
+                    )
+
+            # Log structured result for observability
+            logger.info(
+                "triage_completed",
+                extra={
+                    "correlation_id": correlation_id,
+                    "case_id": case_id,
+                    "yara_attached": yara_attached,
+                    "wazuh_attached": wazuh_attached,
+                },
+            )
+
+            # 9. Return case ID
+            return case_id
+        finally:
+            adapter.close()

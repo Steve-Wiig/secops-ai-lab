@@ -84,14 +84,14 @@ def close_loggers() -> None:
     Safe to call multiple times; subsequent calls are no-ops.
     """
     global _LOGGER_CACHE
-    for logger in list(_LOGGER_CACHE.values()):
-        for handler in list(logger.handlers):
+    for log in list(_LOGGER_CACHE.values()):
+        for handler in list(log.handlers):
             if isinstance(handler, logging.FileHandler):
                 try:
                     handler.close()
                 except Exception as e:
                     logger.debug(f"close_loggers handler close failed: {e}")
-                logger.removeHandler(handler)
+                log.removeHandler(handler)
     _LOGGER_CACHE.clear()
 
 
@@ -124,15 +124,37 @@ class TheHiveWritebackAdapter:
                 return self._logger_cache[cache_key]
 
             logger_name = f"thehive_writeback.handoff.{log_path}"
-            logger = logging.getLogger(logger_name)
-            logger.setLevel(logging.INFO)
-            logger.propagate = False
-            logger.handlers.clear()
+            log = logging.getLogger(logger_name)
+            log.setLevel(logging.INFO)
+            log.propagate = False
+            log.handlers.clear()
             handler = logging.FileHandler(log_path, mode="a", encoding="utf-8")
             handler.setFormatter(logging.Formatter("%(message)s"))
-            logger.addHandler(handler)
-            self._logger_cache[cache_key] = logger
-            return logger
+            log.addHandler(handler)
+            self._logger_cache[cache_key] = log
+            return log
+
+    def close(self) -> None:
+        """Close the session and all cached loggers.
+
+        Safe to call multiple times; subsequent calls are no-ops.
+        """
+        if self._session is not None:
+            try:
+                self._session.close()
+            except Exception as e:
+                logger.debug(f"close session failed: {e}")
+            finally:
+                self._session = None
+        for log in list(self._logger_cache.values()):
+            for handler in list(log.handlers):
+                if isinstance(handler, logging.FileHandler):
+                    try:
+                        handler.close()
+                    except Exception as e:
+                        logger.debug(f"close log handler failed: {e}")
+                    log.removeHandler(handler)
+        self._logger_cache.clear()
 
     def verify_sanitization(self, payload: Any, context: str = "payload") -> None:
         """Verify that payload contains no secrets or high-entropy tokens.
@@ -266,9 +288,9 @@ class TheHiveWritebackAdapter:
         Returns:
             None
         """
-        logger = self._setup_logger(log_path)
+        log = self._setup_logger(log_path)
         now = datetime.now(timezone.utc)
-        logger.info(f"{now.isoformat()}|REF:{case_id}|STATUS:SUCCESS|MODE:{mode}")
+        log.info(f"{now.isoformat()}|REF:{case_id}|STATUS:SUCCESS|MODE:{mode}")
 
     def main(self, args: argparse.Namespace) -> Union[str, int]:
         """Main entry point for TheHive case writeback adapter.
@@ -346,28 +368,6 @@ def create_adapter() -> TheHiveWritebackAdapter:
         A new TheHiveWritebackAdapter with fresh session and logger cache.
     """
     return TheHiveWritebackAdapter()
-
-
-def _get_session() -> requests.Session:
-    """Get or create a requests Session for connection pooling (module-level backward compatibility).
-
-    Delegates to the default adapter instance to avoid duplicate implementation.
-    """
-    return _default_adapter._get_session()
-
-
-def _setup_logger(log_path: Path) -> logging.Logger:
-    """Configure a file logger for handoff audit trail (module-level backward compatibility).
-
-    Delegates to the default adapter instance to avoid duplicate implementation.
-
-    Args:
-        log_path: Path to the log file.
-
-    Returns:
-        Configured logger instance with file handler.
-    """
-    return _default_adapter._setup_logger(log_path)
 
 
 def parse_args() -> argparse.Namespace:
