@@ -7,6 +7,7 @@ import sqlite3
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from contracts.slm_recommendation import (
     EXPECTED_SCHEMA_VERSION,
@@ -242,6 +243,20 @@ def run_worker(config: WorkerConfig) -> None:
                 except Exception as env_err:
                     logger.error(f"Invalid EventEnvelope for job {job_id}: {env_err}")
                     transition_queue_state(conn, job_id, "failed", "INVALID_ENVELOPE")
+                    conn.commit()
+                    continue
+
+                # P0: Advisory provenance validation — reject untrusted or tampered
+                # advisories before any processing occurs. Fail closed.
+                from engine.advisory_provenance import validate_advisory_provenance
+                base_path = Path(__file__).resolve().parent.parent
+                provenance_result = validate_advisory_provenance(payload_dict, base_path)
+                if not provenance_result["is_current"]:
+                    logger.error(
+                        f"Advisory provenance rejected for job {job_id}: "
+                        f"reason={provenance_result['reason']}"
+                    )
+                    transition_queue_state(conn, job_id, "failed", "PROVENANCE_REJECTED")
                     conn.commit()
                     continue
 
