@@ -69,6 +69,11 @@ def _build_llm_prompt(alert_dict: dict) -> str:
         "return ONLY a JSON object with these keys: severity (string: "
         "low/medium/high/critical), summary (string), recommended_action "
         "(string), iocs (array of strings).\n\n"
+        "If the alert indicates malware/sample hash/file indicator, also "
+        "include an optional \"yara_rule\" key with a valid YARA rule "
+        "(max 2000 chars, must start with \"rule \", must contain \"strings:\" "
+        "and \"condition:\" sections). Otherwise omit the yara_rule key "
+        "entirely.\n\n"
         "Alert fields:\n"
         f"{json.dumps(alert_fields, indent=2)}\n\n"
         "Output format (JSON only, no markdown):\n"
@@ -134,6 +139,9 @@ def triage_alert(alert_dict: dict) -> str:
     recommended_action = triage["recommended_action"]
     iocs = triage["iocs"]
 
+    # Optional YARA rule (best-effort, never blocks triage)
+    yara_rule = triage.get("yara_rule")
+
     # 4. Build TheHive case payload
     payload = {
         "title": f"[{severity}] {rule_description}",
@@ -169,5 +177,35 @@ def triage_alert(alert_dict: dict) -> str:
         authorization=authorization,
     )
 
-    # 6. Return case ID
+    # 7. Best-effort YARA observable attachment (never blocks triage)
+    if yara_rule:
+        _is_valid = (
+            isinstance(yara_rule, str)
+            and len(yara_rule) <= 2000
+            and yara_rule.startswith("rule ")
+            and "strings:" in yara_rule
+            and "condition:" in yara_rule
+        )
+        if _is_valid:
+            try:
+                adapter.create_observable(
+                    case_id=case_id,
+                    data_type="yara",
+                    data=yara_rule,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Failed to attach YARA observable to case %s: %s",
+                    case_id,
+                    exc,
+                )
+        else:
+            logger.warning(
+                "Invalid YARA rule skipped for case %s: must start with "
+                "'rule ', contain 'strings:' and 'condition:', and be "
+                "max 2000 chars",
+                case_id,
+            )
+
+    # 8. Return case ID
     return case_id
