@@ -276,3 +276,185 @@ def test_triage_still_fails_on_missing_required_keys():
             triage_alert(VALID_ALERT)
 
         mock_adapter.call_thehive_api.assert_not_called()
+
+
+def test_triage_attaches_wazuh_rule_observable_when_present():
+    """Mock LLM returns valid wazuh_rule; verify create_observable called with dataType wazuh-rule."""
+    valid_wazuh = (
+        '<rule id="100201"><level>10</level>'
+        '<match>new log pattern</match>'
+        '<regex>failed login attempt</regex>'
+        '</rule>'
+    )
+    llm_output_with_wazuh = json.dumps({
+        "severity": "high",
+        "summary": "New log pattern detected",
+        "recommended_action": "Investigate source",
+        "iocs": ["10.0.0.1"],
+        "wazuh_rule": valid_wazuh,
+    })
+
+    mock_llm_result = InferenceResult(
+        model_id="test-model",
+        model_version="v1",
+        provider_id="test-provider",
+        raw_output=llm_output_with_wazuh,
+        latency_ms=100,
+    )
+
+    with patch("engine.soc_triage_pipeline.InferenceService.generate",
+               return_value=mock_llm_result), \
+         patch("engine.soc_triage_pipeline.create_adapter") as mock_create_adapter:
+        mock_adapter = MagicMock()
+        mock_adapter.call_thehive_api.return_value = "case-wazuh-1"
+        mock_create_adapter.return_value = mock_adapter
+
+        case_id = triage_alert(VALID_ALERT)
+
+        assert case_id == "case-wazuh-1"
+        mock_adapter.create_observable.assert_called_once_with(
+            case_id="case-wazuh-1",
+            data_type="wazuh-rule",
+            data=valid_wazuh,
+        )
+
+
+def test_triage_skips_wazuh_rule_when_not_in_llm_response():
+    """LLM omits wazuh_rule; create_observable NOT called, case still created."""
+    mock_llm_result = InferenceResult(
+        model_id="test-model",
+        model_version="v1",
+        provider_id="test-provider",
+        raw_output=VALID_LLM_OUTPUT,
+        latency_ms=100,
+    )
+
+    with patch("engine.soc_triage_pipeline.InferenceService.generate",
+               return_value=mock_llm_result), \
+         patch("engine.soc_triage_pipeline.create_adapter") as mock_create_adapter:
+        mock_adapter = MagicMock()
+        mock_adapter.call_thehive_api.return_value = "case-no-wazuh"
+        mock_create_adapter.return_value = mock_adapter
+
+        case_id = triage_alert(VALID_ALERT)
+
+        assert case_id == "case-no-wazuh"
+        mock_adapter.call_thehive_api.assert_called_once()
+        mock_adapter.create_observable.assert_not_called()
+
+
+def test_triage_skips_invalid_wazuh_rule_without_failing():
+    """LLM returns malformed wazuh_rule; warning logged, no observable attached, case still created."""
+    invalid_wazuh = "<rule><broken></rule>"
+    llm_output_with_invalid_wazuh = json.dumps({
+        "severity": "high",
+        "summary": "New log pattern detected",
+        "recommended_action": "Investigate source",
+        "iocs": ["10.0.0.1"],
+        "wazuh_rule": invalid_wazuh,
+    })
+
+    mock_llm_result = InferenceResult(
+        model_id="test-model",
+        model_version="v1",
+        provider_id="test-provider",
+        raw_output=llm_output_with_invalid_wazuh,
+        latency_ms=100,
+    )
+
+    with patch("engine.soc_triage_pipeline.InferenceService.generate",
+               return_value=mock_llm_result), \
+         patch("engine.soc_triage_pipeline.create_adapter") as mock_create_adapter, \
+         patch("engine.soc_triage_pipeline.logger") as mock_logger:
+        mock_adapter = MagicMock()
+        mock_adapter.call_thehive_api.return_value = "case-invalid-wazuh"
+        mock_create_adapter.return_value = mock_adapter
+
+        case_id = triage_alert(VALID_ALERT)
+
+        assert case_id == "case-invalid-wazuh"
+        mock_adapter.call_thehive_api.assert_called_once()
+        mock_adapter.create_observable.assert_not_called()
+        mock_logger.warning.assert_called()
+
+
+def test_triage_attaches_both_yara_and_wazuh_when_both_present():
+    """Both yara_rule and wazuh_rule present; both observables created independently."""
+    valid_yara = (
+        'rule test_malware {\n'
+        '  strings:\n'
+        '    $a = { AA BB CC }\n'
+        '  condition:\n'
+        '    $a\n'
+        '}'
+    )
+    valid_wazuh = (
+        '<rule id="100201"><level>10</level>'
+        '<match>new log pattern</match>'
+        '</rule>'
+    )
+    llm_output_both = json.dumps({
+        "severity": "high",
+        "summary": "Malware and new log pattern",
+        "recommended_action": "Investigate source",
+        "iocs": ["10.0.0.1"],
+        "yara_rule": valid_yara,
+        "wazuh_rule": valid_wazuh,
+    })
+
+    mock_llm_result = InferenceResult(
+        model_id="test-model",
+        model_version="v1",
+        provider_id="test-provider",
+        raw_output=llm_output_both,
+        latency_ms=100,
+    )
+
+    with patch("engine.soc_triage_pipeline.InferenceService.generate",
+               return_value=mock_llm_result), \
+         patch("engine.soc_triage_pipeline.create_adapter") as mock_create_adapter:
+        mock_adapter = MagicMock()
+        mock_adapter.call_thehive_api.return_value = "case-both"
+        mock_create_adapter.return_value = mock_adapter
+
+        case_id = triage_alert(VALID_ALERT)
+
+        assert case_id == "case-both"
+        assert mock_adapter.create_observable.call_count == 2
+        mock_adapter.create_observable.assert_any_call(
+            case_id="case-both",
+            data_type="yara",
+            data=valid_yara,
+        )
+        mock_adapter.create_observable.assert_any_call(
+            case_id="case-both",
+            data_type="wazuh-rule",
+            data=valid_wazuh,
+        )
+
+
+def test_triage_still_fails_on_missing_required_keys_with_wazuh_present():
+    """Regression: wazuh addition did not weaken fail-closed contract."""
+    incomplete_output = json.dumps({
+        "severity": "high",
+        "summary": "Test summary",
+        # missing recommended_action and iocs
+        "wazuh_rule": '<rule id="100201" level="10"><match>x</match></rule>',
+    })
+
+    with patch("engine.soc_triage_pipeline.InferenceService.generate",
+               return_value=InferenceResult(
+                   model_id="test-model",
+                   model_version="v1",
+                   provider_id="test-provider",
+                   raw_output=incomplete_output,
+                   latency_ms=100,
+               )), \
+         patch("engine.soc_triage_pipeline.create_adapter") as mock_create_adapter:
+        mock_adapter = MagicMock()
+        mock_create_adapter.return_value = mock_adapter
+
+        with pytest.raises(RuntimeError, match="LLM_TRIAGE_PARSE_FAILED"):
+            triage_alert(VALID_ALERT)
+
+        mock_adapter.call_thehive_api.assert_not_called()

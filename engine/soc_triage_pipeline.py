@@ -73,7 +73,11 @@ def _build_llm_prompt(alert_dict: dict) -> str:
         "include an optional \"yara_rule\" key with a valid YARA rule "
         "(max 2000 chars, must start with \"rule \", must contain \"strings:\" "
         "and \"condition:\" sections). Otherwise omit the yara_rule key "
-        "entirely.\n\n"
+        "entirely.\n"
+        "If the alert indicates a new log pattern requiring custom "
+        "detection, also include an optional \"wazuh_rule\" key with a valid "
+        "Wazuh XML rule (<rule> block with id, level, match/regex). "
+        "Otherwise omit the wazuh_rule key entirely.\n\n"
         "Alert fields:\n"
         f"{json.dumps(alert_fields, indent=2)}\n\n"
         "Output format (JSON only, no markdown):\n"
@@ -207,5 +211,34 @@ def triage_alert(alert_dict: dict) -> str:
                 case_id,
             )
 
-    # 8. Return case ID
+    # 8. Best-effort Wazuh rule observable attachment (never blocks triage)
+    wazuh_rule = triage.get("wazuh_rule")
+    if wazuh_rule:
+        _is_wazuh_valid = (
+            isinstance(wazuh_rule, str)
+            and wazuh_rule.startswith("<rule")
+            and "</rule>" in wazuh_rule
+            and "<level>" in wazuh_rule
+        )
+        if _is_wazuh_valid:
+            try:
+                adapter.create_observable(
+                    case_id=case_id,
+                    data_type="wazuh-rule",
+                    data=wazuh_rule,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Failed to attach Wazuh rule observable to case %s: %s",
+                    case_id,
+                    exc,
+                )
+        else:
+            logger.warning(
+                "Invalid Wazuh rule skipped for case %s: must start with "
+                "'<rule', contain '</rule>', and contain '<level>' tag",
+                case_id,
+            )
+
+    # 9. Return case ID
     return case_id
