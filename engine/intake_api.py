@@ -20,11 +20,18 @@ from urllib.parse import quote
 
 import redis
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from prometheus_client import CollectorRegistry, CONTENT_TYPE_LATEST, Counter as PromCounter, Gauge as PromGauge, generate_latest
 
-from engine.intake_wazuh import sanitize_payload
+from engine.intake_wazuh import calculate_severity
 from engine.queue_priority import severity_to_priority
-from engine.observability import correlation_context, get_correlation_id, logger
+from engine.wazuh_normalize import normalize_wazuh_alert
+from engine.observability import (
+    correlation_context,
+    get_correlation_id,
+    logger,
+    metrics as obs_metrics,
+)
 
 app = FastAPI(title="SOC Triage Intake API")
 
@@ -46,6 +53,26 @@ PRIORITY_TO_STREAM: dict[int, str] = {
     4: "low",
     5: "low",
 }
+
+# ---------------------------------------------------------------------------
+# Prometheus exposition registry for /metrics endpoint
+# ---------------------------------------------------------------------------
+
+_prom_registry = CollectorRegistry()
+_prom_cache: dict[str, Any] = {}
+_counter_baseline: dict[str, float] = {}
+
+
+def _get_prom_metric(name: str, mtype: str, description: str = "") -> Any:
+    """Return a cached Prometheus metric, creating it on first use."""
+    if name in _prom_cache:
+        return _prom_cache[name]
+    if mtype == "counter":
+        m = PromCounter(name, description, registry=_prom_registry)
+    else:
+        m = PromGauge(name, description, registry=_prom_registry)
+    _prom_cache[name] = m
+    return m
 
 
 # ---------------------------------------------------------------------------
@@ -146,7 +173,7 @@ def compute_hmac(body: bytes) -> str:
 @app.middleware("http")
 async def webhook_auth(request: Request, call_next):
     # Health endpoints bypass auth entirely.
-    if request.url.path in ("/health/live", "/health/ready"):
+    if request.url.path in ("/health/live", "/health/ready", "/metrics"):
         return await call_next(request)
 
     # Fail-closed: shared secret must be configured.
@@ -193,6 +220,46 @@ async def health_ready() -> Any:
     return {"status": "ready"}
 
 
+@app.get("/metrics")
+async def metrics_endpoint() -> Response:
+    """Expose all observability metrics in Prometheus exposition format.
+
+    Returns plain text with content-type `text/plain; version=0.0.4; charset=utf-8`.
+    No authentication required (internal VLAN scrape, per design doc §5.2).
+    """
+    try:
+        snap = obs_metrics.snapshot()
+    except Exception:  # fail closed
+        logger.exception("metrics_snapshot_failed")
+        return JSONResponse(status_code=500, content={"error": "metrics_unavailable"})
+
+    counters = snap.get("counters", {})
+    histograms = snap.get("histograms", {})
+
+    # Update Prometheus counters from internal counter values (delta-based).
+    for name, value in counters.items():
+        m = _get_prom_metric(name, "counter")
+        baseline = _counter_baseline.get(name, 0)
+        if value >= baseline:
+            m.inc(value - baseline)
+        _counter_baseline[name] = value
+
+    # Expose histogram snapshot fields as gauges.
+    for name, s in histograms.items():
+        for suffix, key in (
+            ("count", "count"),
+            ("sum", "sum"),
+            ("avg", "avg"),
+            ("min", "min"),
+            ("max", "max"),
+        ):
+            g = _get_prom_metric(f"{name}_{suffix}", "gauge")
+            g.set(float(s.get(key, 0)))
+
+    output = generate_latest(_prom_registry)
+    return Response(content=output, media_type=CONTENT_TYPE_LATEST)
+
+
 @app.post("/api/alerts")
 async def receive_alert(request: Request) -> Any:
     """Receive a signed Wazuh alert and enqueue it to Redis Streams."""
@@ -204,30 +271,32 @@ async def receive_alert(request: Request) -> Any:
             data: Any = json.loads(body)
         except (json.JSONDecodeError, ValueError, TypeError):
             logger.error("intake_invalid_json", extra={"correlation_id": correlation_id})
+            obs_metrics.counter("soc_intake_alerts_rejected_total").inc()
             return JSONResponse(status_code=400, content={"error": "invalid_json"})
 
         if not isinstance(data, dict):
             logger.error("intake_invalid_json", extra={"correlation_id": correlation_id})
             return JSONResponse(status_code=400, content={"error": "invalid_json"})
 
-        # --- Sanitize via engine/intake_wazuh.py ---
-        alert_record, err = sanitize_payload(data)
-        if err or alert_record is None:
+        # --- Sanitize via engine/wazuh_normalize.py (nested-aware) ---
+        sanitized_payload, err = normalize_wazuh_alert(data)
+        if err or sanitized_payload is None:
             logger.error(
                 "intake_sanitize_failed",
                 extra={"correlation_id": correlation_id, "error": err},
             )
+            obs_metrics.counter("soc_intake_alerts_rejected_total").inc()
             return JSONResponse(status_code=400, content={"error": "validation_failed"})
 
-        severity = alert_record["severity"]
-        sanitized_payload = alert_record["payload"]
+        # Severity is read from the canonical nested payload (rule.level).
+        severity = calculate_severity(sanitized_payload)
 
-        # --- Deterministic alert_id from canonical fields ---
+        # --- Deterministic alert_id from canonical nested fields ---
         agent = sanitized_payload.get("agent") or {}
-        agent_name = agent.get("name", "") if isinstance(agent, dict) else str(agent or "")
-        rule_id = str(sanitized_payload.get("rule_id", ""))
-        timestamp = str(data.get("timestamp", ""))
-        src_ip = str(sanitized_payload.get("src_ip", ""))
+        agent_name = agent.get("name", "") if isinstance(agent, dict) else ""
+        rule_id = str(sanitized_payload.get("rule", {}).get("id", ""))
+        timestamp = str(sanitized_payload.get("timestamp", ""))
+        src_ip = str(sanitized_payload.get("data", {}).get("srcip", ""))
 
         alert_id = compute_alert_id(agent_name, rule_id, timestamp, src_ip)
 
@@ -270,6 +339,8 @@ async def receive_alert(request: Request) -> Any:
                 "severity": severity,
             },
         )
+
+        obs_metrics.counter("soc_intake_alerts_total").inc()
 
         return JSONResponse(
             status_code=202,
