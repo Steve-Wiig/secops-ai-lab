@@ -30,7 +30,7 @@ from engine.observability import (
     metrics,
     record_writeback,
 )
-from engine.soc_triage_pipeline import triage_alert
+from engine.soc_triage_pipeline import REQUIRED_ALERT_FIELDS, triage_alert
 from engine.trust_boundary import enforce_trust_boundary, scan_for_injection
 
 logger = logging.getLogger(__name__)
@@ -79,6 +79,85 @@ METRIC_LATENCY = "soc_triage_latency_seconds"
 METRIC_CIRCUIT_STATE = "soc_triage_circuit_breaker_state"
 METRIC_QUEUE_DEPTH = "soc_triage_queue_depth"
 METRIC_BLOCK_PROPOSALS = "soc_triage_block_proposals_total"
+METRIC_ARTIFACT_CLASS = "soc_triage_artifact_class_total"
+
+# Artifact classifications returned by classify_artifact().
+ARTIFACT_ADVISORY = "ADVISORY"
+ARTIFACT_ALERT = "ALERT"
+ARTIFACT_UNKNOWN = "UNKNOWN"
+
+# Verdict values for the artifact-class counter.
+VERDICT_PASSED = "passed"
+VERDICT_REJECTED = "rejected"
+
+
+def _artifact_class_metric(artifact_type: str, verdict: str) -> str:
+    """Counter name emulating a labelled soc_triage_artifact_class_total."""
+    return f"{METRIC_ARTIFACT_CLASS}{{artifact_type={artifact_type},verdict={verdict}}}"
+
+
+def _has_advisory_markers(payload: Any) -> bool:
+    """True if advisory markers ('file' or 'source_hash') appear at TOP LEVEL of payload.
+
+    Advisory markers are flat document keys; nested alert fields such as
+    data.virustotal.source.file or syscheck.path are NOT advisory markers.
+    No recursive/nested search — only payload.get('file') / payload.get('source_hash').
+    """
+    if not isinstance(payload, dict):
+        return False
+    return "file" in payload or "source_hash" in payload
+
+
+def _nested_get(payload: dict[str, Any], keys: tuple[str, ...]) -> Any:
+    """Retrieve a nested value using a tuple of keys (mirrors soc_triage_pipeline._get_nested)."""
+    val: Any = payload
+    for key in keys:
+        if not isinstance(val, dict) or key not in val:
+            return None
+        val = val[key]
+    return val
+
+
+def classify_artifact(
+    payload: Any, alert_id: str = ""
+) -> tuple[str, str]:
+    """
+    Classify an incoming artifact as ADVISORY / ALERT / UNKNOWN.
+
+    Strict precedence:
+      1. Advisory markers ('file' or 'source_hash' at TOP LEVEL of payload)
+         -> ADVISORY. Advisory markers always win, no exceptions.
+         Nested alert fields such as data.virustotal.source.file or
+         syscheck.path are NOT advisory markers.
+      2. Full REQUIRED_ALERT_FIELDS present -> ALERT.
+      3. Otherwise -> UNKNOWN.
+
+    Never raises; malformed input classifies as UNKNOWN.
+    Returns (artifact_type, classification_reason).
+    """
+    try:
+        if not isinstance(payload, dict):
+            return (ARTIFACT_UNKNOWN, "NON_DICT_PAYLOAD")
+
+        # Advisory markers always win (strict precedence, no exceptions).
+        if _has_advisory_markers(payload):
+            return (ARTIFACT_ADVISORY, "ADVISORY_MARKERS_PRESENT")
+
+        # Full required Wazuh alert field set?
+        missing = [
+            ".".join(keys)
+            for keys in REQUIRED_ALERT_FIELDS
+            if _nested_get(payload, keys) is None
+        ]
+        if not missing:
+            return (ARTIFACT_ALERT, "REQUIRED_ALERT_FIELDS_PRESENT")
+
+        return (
+            ARTIFACT_UNKNOWN,
+            "MISSING_REQUIRED_FIELDS:" + ",".join(missing),
+        )
+    except Exception:  # fail closed: malformed input is UNKNOWN, never an error
+        return (ARTIFACT_UNKNOWN, "CLASSIFICATION_ERROR")
 
 
 class CircuitState(Enum):
@@ -478,20 +557,98 @@ class TriageWorker:
     async def _run_pre_llm_gates(
         self, payload: dict[str, Any], alert_id: str
     ) -> Optional[tuple[str, str]]:
-        """Run pre-LLM security gates. Returns (error_class, verdict) if rejected."""
-        base_path = Path(__file__).resolve().parent.parent
+        """Run pre-LLM security gates with artifact-type routing.
 
-        # Gate 1: Prompt injection scan
+        Advisory payloads (file/source_hash markers) run the full document
+        provenance gate. Wazuh alerts run injection scan + trust boundary
+        only — advisory provenance is a document check and does not apply.
+        Unknown artifacts fail closed (GATE_REJECTED -> DLQ), never falling
+        through to the LLM.
+        """
+        base_path = Path(__file__).resolve().parent.parent
+        correlation_id = get_correlation_id()
+
+        # ── Classification (single source of truth for artifact type) ──
+        artifact_type, classification_reason = classify_artifact(payload, alert_id)
+
+        # Observability: log every classification for production review.
+        logger.info(
+            "artifact_classified",
+            extra={
+                "correlation_id": correlation_id,
+                "alert_id": alert_id,
+                "artifact_type": artifact_type,
+                "classification_reason": classification_reason,
+            },
+        )
+
+        # UNKNOWN -> fail closed, never to the LLM.
+        if artifact_type == ARTIFACT_UNKNOWN:
+            metrics.counter(
+                _artifact_class_metric(artifact_type, VERDICT_REJECTED)
+            ).inc()
+            logger.warning(
+                "Gate failed: UNKNOWN_ARTIFACT_TYPE (reason=%s)",
+                classification_reason,
+                extra={
+                    "correlation_id": correlation_id,
+                    "alert_id": alert_id,
+                    "artifact_type": artifact_type,
+                    "classification_reason": classification_reason,
+                },
+            )
+            return ("GATE_FAILURE", "UNKNOWN_ARTIFACT_TYPE")
+
+        def _reject(gate: str, reason: str) -> tuple[str, str]:
+            metrics.counter(
+                _artifact_class_metric(artifact_type, VERDICT_REJECTED)
+            ).inc()
+            logger.warning(
+                "Gate failed: %s (reason=%s, artifact_type=%s)",
+                gate,
+                reason,
+                artifact_type,
+                extra={
+                    "correlation_id": correlation_id,
+                    "alert_id": alert_id,
+                    "artifact_type": artifact_type,
+                    "gate": gate,
+                    "reason": reason,
+                },
+            )
+            return ("GATE_FAILURE", reason)
+
+        # Gate 1: Prompt injection scan (applies to ADVISORY and ALERT).
         sanitized_text = json.dumps(payload, sort_keys=True)
         if scan_for_injection(sanitized_text):
-            return ("GATE_FAILURE", "PROMPT_INJECTION")
+            return _reject("PROMPT_INJECTION", "PROMPT_INJECTION")
 
-        # Gate 2: Advisory provenance
-        provenance_result = validate_advisory_provenance(payload, base_path)
-        if not provenance_result.get("is_current", False):
-            return ("GATE_FAILURE", "PROVENANCE_REJECTED")
+        if artifact_type == ARTIFACT_ADVISORY:
+            # Gate 2: Advisory provenance (document freshness/tamper check).
+            # Not applicable to runtime Wazuh alerts — they have no source file.
+            provenance_result = validate_advisory_provenance(payload, base_path)
+            if not provenance_result.get("is_current", False):
+                provenance_reason = str(
+                    provenance_result.get("reason", "PROVENANCE_REJECTED")
+                )
+                metrics.counter(
+                    _artifact_class_metric(artifact_type, VERDICT_REJECTED)
+                ).inc()
+                logger.warning(
+                    "Gate failed: PROVENANCE_REJECTED (reason=%s, artifact_type=%s)",
+                    provenance_reason,
+                    artifact_type,
+                    extra={
+                        "correlation_id": correlation_id,
+                        "alert_id": alert_id,
+                        "artifact_type": artifact_type,
+                        "gate": "PROVENANCE_REJECTED",
+                        "reason": provenance_reason,
+                    },
+                )
+                return ("GATE_FAILURE", "PROVENANCE_REJECTED")
 
-        # Gate 3: Trust boundary enforcement
+        # Gate 3: Trust boundary enforcement (applies to ADVISORY and ALERT).
         labels = TrustLabels(
             sanitized=False,
             untrusted_content=True,
@@ -500,8 +657,12 @@ class TriageWorker:
         try:
             enforce_trust_boundary(payload, labels)
         except Exception as exc:
-            return ("GATE_FAILURE", f"TRUST_BOUNDARY:{exc}")
+            return _reject("TRUST_BOUNDARY", f"TRUST_BOUNDARY:{exc}")
 
+        # All applicable gates passed.
+        metrics.counter(
+            _artifact_class_metric(artifact_type, VERDICT_PASSED)
+        ).inc()
         return None
 
     async def _triage_with_breaker(self, payload: dict[str, Any], alert_id: str) -> str:

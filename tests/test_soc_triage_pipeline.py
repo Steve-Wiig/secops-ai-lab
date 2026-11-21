@@ -93,6 +93,76 @@ def test_triage_fails_closed_on_invalid_llm_response():
         mock_adapter.call_thehive_api.assert_not_called()
 
 
+# ── New: FIM alert without srcip ───────────────────────────────────────
+
+FIM_ALERT = {
+    "rule": {"id": "550", "description": "Integrity checksum changed"},
+    "timestamp": "2026-11-20T10:00:00Z",
+    "agent": {"name": "agent-01"},
+    # No data.srcip — FIM/syscheck alerts don't have source IP
+    "data": {
+        "syscheck": {
+            "path": "/etc/passwd",
+        },
+    },
+}
+
+
+def test_triage_succeeds_without_srcip():
+    """FIM-shaped alert (no data.srcip) -> no RuntimeError, case created."""
+    mock_llm_result = InferenceResult(
+        model_id="test-model",
+        model_version="v1",
+        provider_id="test-provider",
+        raw_output=VALID_LLM_OUTPUT,
+        latency_ms=100,
+    )
+
+    with patch("engine.soc_triage_pipeline.InferenceService.generate",
+               return_value=mock_llm_result), \
+         patch("engine.soc_triage_pipeline.create_adapter") as mock_create_adapter:
+        mock_adapter = MagicMock()
+        mock_adapter.call_thehive_api.return_value = "case-fim"
+        mock_create_adapter.return_value = mock_adapter
+
+        case_id = triage_alert(FIM_ALERT)
+
+        assert case_id == "case-fim"
+        mock_adapter.call_thehive_api.assert_called_once()
+
+
+# ── New: core required fields still enforced ───────────────────────────
+
+MISSING_CORE_FIELD_CASES = [
+    ("missing rule.id", {
+        "rule": {"description": "test"},
+        "timestamp": "2026-11-20T10:00:00Z",
+        "agent": {"name": "agent-01"},
+    }),
+    ("missing rule.description", {
+        "rule": {"id": "1001"},
+        "timestamp": "2026-11-20T10:00:00Z",
+        "agent": {"name": "agent-01"},
+    }),
+    ("missing timestamp", {
+        "rule": {"id": "1001", "description": "test"},
+        "agent": {"name": "agent-01"},
+    }),
+    ("missing agent.name", {
+        "rule": {"id": "1001", "description": "test"},
+        "timestamp": "2026-11-20T10:00:00Z",
+        "data": {"srcip": "10.0.0.1"},
+    }),
+]
+
+
+@pytest.mark.parametrize("description,alert", MISSING_CORE_FIELD_CASES)
+def test_triage_still_rejects_missing_core_field(description, alert):
+    """Missing any core field (rule.id / rule.description / timestamp / agent.name) raises RuntimeError."""
+    with pytest.raises(RuntimeError):
+        triage_alert(alert)
+
+
 def test_triage_fails_closed_on_missing_llm_keys():
     """Fail closed when LLM response is valid JSON but missing required keys."""
     incomplete_output = json.dumps({

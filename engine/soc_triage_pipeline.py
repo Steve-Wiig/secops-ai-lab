@@ -20,11 +20,22 @@ from engine.observability import record_writeback, correlation_context
 
 logger = logging.getLogger(__name__)
 
+# REQUIRED_ALERT_FIELDS: CORE triage set — alert identity fields needed to
+# classify and route a Wazuh alert. Enforcement (block proposal) requires an
+# IP, which is checked independently in propose_pfsense_block() / triage
+# worker block-proposal path, so src_ip is NOT part of the core triage set.
+# Rationale: triage needs alert identity; enforcement needs an IP.
 REQUIRED_ALERT_FIELDS = [
     ("rule", "id"),
     ("rule", "description"),
     ("timestamp",),
     ("agent", "name"),
+]
+
+# BLOCK_REQUIRED_FIELDS: fields required for enforcement proposals only,
+# NOT for triage. propose_pfsense_block() independently rejects missing
+# src_ip, so the enforcement path remains fail-closed.
+BLOCK_REQUIRED_FIELDS = [
     ("data", "srcip"),
 ]
 
