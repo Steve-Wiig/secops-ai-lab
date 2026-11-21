@@ -1,0 +1,9 @@
+# Human-approved dependencies. Adding a line here is the approval act — it is committed and reviewable.
+jsonschema
+numpy
+prometheus-client
+psycopg2-binary
+pyyaml
+requests
+sentence-transformers
+tenacity

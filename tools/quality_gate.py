@@ -7,6 +7,9 @@ import ast
 import os
 import re
 import sys
+from pathlib import Path
+
+from dependency_guard import check as dependency_check, get_baseline_text
 
 # P1-only regex patterns (swallow detection moved to AST scan below)
 P1_PATTERNS = [
@@ -115,7 +118,16 @@ def main():
             if file.endswith('.py'):
                 filepath = os.path.join(root, file)
                 all_issues.extend(scan_file(filepath))
-                
+
+    # Dependency guard: block unapproved new packages in requirements.txt.
+    # Surfaces as P0 so it blocks the push, matching the existing report format.
+    dep_issues = dependency_check(
+        Path("requirements.txt"),
+        get_baseline_text(),
+        Path("tools/dependency_allowlist.txt"),
+    )
+    all_issues.extend(dep_issues)
+
     if all_issues:
         p0_count = sum(1 for i in all_issues if i.startswith("🚨"))
         print(f"\n⚠️ FOUND {len(all_issues)} ISSUES ({p0_count} P0 Critical):\n")
