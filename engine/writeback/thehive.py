@@ -12,9 +12,10 @@ from typing import Any, Optional, Union
 from engine.sanitization_pipeline import sanitize_payload
 from engine.writeback.authorization import (
     WritebackAuthorization,
+    create_authorization,
     parse_writeback_authorization,
 )
-from engine.observability import record_writeback
+from engine.observability import record_writeback, get_correlation_id
 
 logger = logging.getLogger(__name__)
 
@@ -276,6 +277,121 @@ class TheHiveWritebackAdapter:
             raise RuntimeError("TheHive API response missing case ID")
         record_writeback("thehive", True)
         return case_id
+
+    def create_observable(self, case_id: str, data_type: str, data: str) -> str:
+        """Create an observable (artifact) on an existing TheHive case.
+
+        POSTs to {url}/api/case/{case_id}/artifact, consistent with the
+        existing /api/case v1 convention used by call_thehive_api at line 258.
+        Note: TheHive 5 uses /api/v1/case/{id}/observable; switching API
+        versions is a separate change.
+
+        Reuses the session, Bearer auth header, 30s timeout, and HTTP error
+        handling from call_thehive_api. Observable data is run through
+        verify_sanitization before transmission and the write is bound by a
+        WritebackAuthorization, so failures fail closed.
+
+        Args:
+            case_id: TheHive case ID to attach the observable to.
+            data_type: TheHive artifact dataType (e.g. "yara", "wazuh-rule").
+            data: The observable content (YARA rule or Wazuh rule XML).
+
+        Returns:
+            The created observable/artifact ID as a string.
+
+        Raises:
+            RuntimeError: If credentials/authorization are missing or invalid,
+                sanitization rejects the data, or the API returns an error or
+                a missing observable ID.
+            requests.exceptions.RequestException: If the network request fails.
+        """
+        # Fail closed: require the same credentials as case creation.
+        url = os.getenv("THEHIVE_URL")
+        api_key = os.getenv("THEHIVE_API_KEY")
+        if not url or not api_key:
+            record_writeback("thehive", False)
+            raise RuntimeError(
+                "TheHive observable writeback requires THEHIVE_URL and "
+                "THEHIVE_API_KEY environment variables"
+            )
+
+        artifact = {
+            "caseId": case_id,
+            "dataType": data_type,
+            "data": data,
+        }
+
+        # Fail closed: observable data must pass the same sanitization
+        # verification as case payloads before transmission.
+        self.verify_sanitization(artifact, "observable artifact")
+
+        # Fail closed: bind the observable write to a parameter-scoped
+        # authorization and enforce the same checks as call_thehive_api.
+        authorization = create_authorization(
+            decision_id=case_id,
+            incident_id=case_id,
+            action="ENRICH",
+            target="thehive",
+            parameters=artifact,
+            ttl_minutes=5,
+        )
+        if authorization.is_expired():
+            record_writeback("thehive", False)
+            raise RuntimeError("TheHive observable writeback authorization has expired")
+        if authorization.target != "thehive":
+            record_writeback("thehive", False)
+            raise RuntimeError(
+                f"TheHive observable writeback authorization target mismatch: "
+                f"{authorization.target}"
+            )
+        if not authorization.verify_parameters(artifact):
+            record_writeback("thehive", False)
+            raise RuntimeError(
+                "TheHive observable writeback authorization parameter hash mismatch"
+            )
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+        session = self._get_session()
+        correlation_id = get_correlation_id()
+        try:
+            response = session.post(
+                f"{url}/api/case/{case_id}/artifact",
+                json=artifact,
+                headers=headers,
+                timeout=30,
+            )
+        except requests.exceptions.RequestException:
+            record_writeback("thehive", False)
+            raise
+        if response.status_code not in [200, 201]:
+            record_writeback("thehive", False)
+            raise RuntimeError(
+                f"TheHive API error: {response.status_code} - {response.text}"
+            )
+        try:
+            observable_id = response.json().get('id')
+        except ValueError:
+            record_writeback("thehive", False)
+            raise RuntimeError(
+                f"TheHive API response is not valid JSON: {response.text[:200]}"
+            )
+        if not observable_id:
+            record_writeback("thehive", False)
+            raise RuntimeError("TheHive API response missing observable ID")
+        record_writeback("thehive", True)
+        logger.info(
+            "thehive_observable_created",
+            extra={
+                "correlation_id": correlation_id,
+                "case_id": case_id,
+                "data_type": data_type,
+                "observable_id": observable_id,
+            },
+        )
+        return observable_id
 
     def log_handoff(self, log_path: Path, case_id: str, mode: str) -> None:
         """Log successful case creation to handoff audit file.
