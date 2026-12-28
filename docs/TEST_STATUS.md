@@ -31,8 +31,6 @@ python -m compileall -q .
 
 | Blocker | Detail | Affected Tests/Modules |
 |---------|--------|------------------------|
-| `fcntl` not available on Windows | `overnight/budget_manager.py:31` imports `fcntl` (Unix-only). Blocks import of `overnight.budget_manager` and dependent modules on Windows. | Any test importing `overnight.budget_manager`, `overnight.redis_state`, `overnight.llm_client`, or transitively `engine.aider_development_worker`, `engine.consensus_gate`, etc. |
-| Missing optional dependencies | `redis` package is installed (verified), but some `overnight/` modules may still fail import due to `fcntl` dependency chain. | `overnight.redis_state`, `overnight.budget_manager`, `overnight.llm_client` |
 | AF_UNIX socket tests | Tests using `AF_UNIX` domain sockets are Linux-only (`@pytest.mark.linux_only`). Automatically skipped on Windows. | Tests marked `linux_only` |
 | Git worktree tests | Some tests require Git worktree operations. May need Git installed and configured. | Tests using worktree-based fixtures |
 
@@ -53,7 +51,6 @@ python -m compileall -q .
 | `sentence-transformers` | Listed in requirements | Embeddings; import not tested |
 | `tenacity` | Listed in requirements | Retry library; import not tested |
 | `jsonschema` | Listed in requirements | Schema validation; import not tested |
-| `fcntl` | **NOT available** | Unix-only module; cannot be installed on Windows |
 
 ---
 
@@ -61,8 +58,8 @@ python -m compileall -q .
 
 | Module | Issue | Platform | Workaround |
 |--------|-------|----------|------------|
-| `overnight/budget_manager.py` | `import fcntl` at line 31 | Windows | Wrap in `try/except ImportError`; degrade gracefully (no file locking) |
-| `overnight/redis_state.py` | Imports `redis` (installed) but may depend on `fcntl` transitively | Windows | Same as above |
+| `overnight/budget_manager.py` | Platform guard already in place (lines 34-38): fcntl imported only on non-Windows, None on Windows | Windows | Already resolved |
+| `overnight/redis_state.py` | Does not import fcntl directly; no transitive fcntl dependency found | Windows | No import blocker |
 | `overnight/llm_client.py` | `sys.path.insert` hack at lines 1-3 | All | Works but fragile; replace with proper import |
 | `tests/test_*.py` (AF_UNIX) | `pytest.mark.linux_only` | Windows | Automatically skipped by pytest |
 

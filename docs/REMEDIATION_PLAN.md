@@ -21,7 +21,7 @@
 | G3 | `tests/test_correlation_engine.py` is a placeholder | `tests/test_correlation_engine.py::test_placeholder` | pytest collect shows only `test_placeholder`. Correlation logic (the core deterministic engine) has no real test coverage. | P1 | Correctness; testability |
 | G4 | Quality gate false P1 positives on Windows | `tools/quality_gate.py:59-69` | `is_async_context` checks `rel.startswith('overnight/')` but on Windows `os.path.relpath` uses backslashes (`overnight\`), so overnight scripts are wrongly flagged as async-capable. | P1 | Testability; correctness |
 | G5 | 66 functions with zero callers (dead code) | `docs/dead_code_inventory.md:17-86` | Inventory lists `enrich_alert`, `process_alerts`, `enforce_trust_boundary`, `verify_quorum`, `sanitize_ioc`, `parse_ledger_event`, `to_json`, etc. | P2 | Maintainability; attack surface |
-| G6 | `overnight/budget_manager.py:31` imports `fcntl` (Unix-only) | `docs/import_cycle_analysis.md:34` | Blocked on Windows. Not a cycle, but a platform import blocker. | P1 | Testability; cross-platform |
+| G6 | `overnight/budget_manager.py:31` imports `fcntl` (Unix-only) | `docs/import_cycle_analysis.md:34` | **Already resolved on current branch.** `overnight/budget_manager.py:34-38` uses `platform.system()` guard — `fcntl` imported only on non-Windows, `fcntl = None` on Windows. No import blocker remains. | P1 (resolved) | Testability; cross-platform |
 | G7 | `overnight/redis_state.py:6` imports `redis` (not installed) | `docs/import_cycle_analysis.md:35` | `redis` package is actually installed (verified), but `overnight/` modules still can't be imported in some contexts due to `fcntl`. | P1 | Testability |
 
 **Verified dependencies:** Python 3.14.0 on Windows. `redis`, `fastapi`, `prometheus_client` installed. `fcntl` not available (Unix-only, expected). `pytest==8.0.0` installed.
@@ -96,14 +96,11 @@
 **Rollback:** Restore placeholder from git.  
 **Acceptance:** At least 5 non-placeholder tests covering correlation grouping, expiry, and entity matching.
 
-#### P1-3: Make `fcntl` import optional in `overnight/budget_manager.py`
+#### P1-3: Make `fcntl` import optional in `overnight/budget_manager.py` — ALREADY RESOLVED
 **Files:** `overnight/budget_manager.py`  
-**Problem:** Line 31 imports `fcntl` (Unix-only), blocking import on Windows.  
-**Fix:** Wrap in `try/except ImportError` and degrade gracefully (e.g., no file locking on Windows).  
-**Tests to add/update:** None required; existing tests should still pass.  
-**Risk:** Low.  
-**Rollback:** Restore bare import.  
-**Acceptance:** `import overnight.budget_manager` succeeds on Windows.
+**Status:** Already resolved on current branch `wip/pre-aider-20261228-175842` (commit `b74ac552`). Lines 34-38 use `platform.system()` guard — `fcntl` imported only on non-Windows, `fcntl = None` on Windows.  
+**Action:** No change needed. Remove from active task list.  
+**Acceptance:** `import overnight.budget_manager` succeeds on Windows (already verified).
 
 ---
 
