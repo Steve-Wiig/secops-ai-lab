@@ -200,17 +200,15 @@ def validate_mutation_target(
 def _find_patch_location_strict(source: str, search_text: str) -> int:
     """Locate `search_text` within `source` using strict (non-fuzzy) matching.
 
-    First attempts exact substring matching. If no exact match is found,
-    falls back to a whitespace-normalized comparison, mapping the match
-    position back to the original (non-normalized) source string.
+    Only exact substring matches are accepted. Indentation and content
+    must match exactly — no whitespace normalization or fuzzy fallback.
 
     Args:
         source: The full text to search within.
         search_text: The text block to locate.
 
     Returns:
-        The character index in `source` where `search_text` (or its
-        whitespace-normalized equivalent) begins.
+        The character index in `source` where `search_text` begins.
 
     Raises:
         ValueError: If multiple exact matches are found (ambiguous patch)
@@ -232,29 +230,8 @@ def _find_patch_location_strict(source: str, search_text: str) -> int:
     if len(exact_matches) > 1:
         raise ValueError(f"AMBIGUOUS PATCH: Found {len(exact_matches)} exact matches.")
 
-    # Normalized exact match - handle multi-line properly
-    normalized_search = ' '.join(search_text.split())
-    normalized_source = ' '.join(source.split())
-
-    norm_pos = normalized_source.find(normalized_search)
-    if norm_pos != -1:
-        # Map back to original position
-        # Count characters before normalized position
-        original_pos = 0
-        norm_count = 0
-        for i, char in enumerate(source):
-            if not char.isspace():
-                if norm_count == norm_pos:
-                    original_pos = i
-                    break
-                norm_count += 1
-            elif char in ' \t\n' and i > 0 and source[i - 1] in ' \t\n':
-                continue
-            else:
-                norm_count += 1
-        return original_pos
-
-    raise ValueError("PATCH LOCATION NOT FOUND: Fuzzy matching disabled for autonomous mutation.")
+    raise ValueError("PATCH LOCATION NOT FOUND: Exact SEARCH match required. "
+                     "Indentation and content must match exactly.")
 
 class SecurityError(Exception): pass
 
