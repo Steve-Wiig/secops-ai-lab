@@ -37,10 +37,6 @@ class CorrelationState:
         
     def get_incidents(self) -> List[Any]:
         return self._incidents
-        
-    def __getattr__(self, name: str) -> Any:
-        return lambda *args, **kwargs: []
-
 
 
 @dataclass
