@@ -63,12 +63,12 @@ class LedgerEvent:
 
     def __post_init__(self) -> None:
 
-        # P0 Guard: Enforce human verification on LedgerEvent creation
-        try:
-            _p0_human_gate(vars(self))
-        except NameError as e:
-            logger.warning("suppressed exception: %s", e) # Graceful fail if guard not defined
-        """Validate invariants that must hold for any newly created event."""
+        # P0 Guard: Enforce human verification on LedgerEvent creation.
+        # If _p0_human_gate is undefined, NameError propagates and event
+        # creation fails closed — human verification cannot be silently bypassed.
+        _p0_human_gate(vars(self))
+
+        # Validate invariants that must hold for any newly created event.
         if not isinstance(self.type, LedgerEventType):
             raise ValueError("type must be a valid LedgerEventType")
         if self.schema_version != SCHEMA_VERSION:
@@ -158,3 +158,27 @@ def parse_ledger_event(json_str: str) -> LedgerEvent:
 def _p0_require_human_verified(record):
     if not record.get("human_verified", False):
         raise Exception("P0 BLOCK: human_verified must be True")
+
+
+def _p0_human_gate(event_vars: dict) -> None:
+    """P0 Gate: Enforce human verification on LedgerEvent creation.
+
+    Checks for human_verified flag at the top level of event vars or
+    inside the payload. Fails closed if human verification is not confirmed.
+
+    If this function itself is undefined, NameError propagates from
+    __post_init__ — LedgerEvent creation cannot silently bypass the gate.
+
+    Args:
+        event_vars: The event's __dict__ from vars(self).
+
+    Raises:
+        Exception: If human_verified is not True.
+    """
+    human_verified = event_vars.get("human_verified", False)
+    if not human_verified:
+        payload = event_vars.get("payload", {})
+        if isinstance(payload, dict):
+            human_verified = payload.get("human_verified", False)
+    if not human_verified:
+        raise Exception("P0 BLOCK: human_verified must be True for LedgerEvent creation")
