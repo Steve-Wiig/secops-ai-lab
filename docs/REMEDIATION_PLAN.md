@@ -1,6 +1,6 @@
 # Remediation Plan — SOC Autopilot Security Lab
 
-**Status:** Phase 0 — Evidence gathering complete. No Python source modified.  
+**Status:** Phase 0 → Phase 1 P0 complete. P0-1 (engine/ledger.py), P0-2 (engine/multi_file_patcher.py), P0-3 (engine/correlation_engine.py) implemented and committed on branch `wip/pre-aider-20261228-175842`. P1-3 (fcntl fallback) already resolved in `overnight/budget_manager.py:34-38`.  
 **Pre-cleanup snapshot:** Working tree was dirty at start; pre-existing local work preserved on branch `wip/pre-aider-20261228-175842` (commit `b74ac552`). Untracked artifacts moved to `C:\Users\swiig\aider-quarantine\20261228-175842`. Working tree is now clean.  
 **Scope:** Defensive, security-first remediation. No broad rewrites. No dependency additions. No test deletions. Human-in-the-loop gates preserved. Fail-closed behavior enforced.
 
@@ -186,8 +186,13 @@ Before any Python source is modified:
 
 ## Pre-Cleanup Snapshot
 
-- **Branch:** `main` (working tree clean)
+- **Branch:** `wip/pre-aider-20261228-175842` (working tree clean)
 - **Pre-existing WIP:** Preserved on branch `wip/pre-aider-20261228-175842`, commit `b74ac552`
+- **Phase 0 docs:** Commit `6ff715ed` (add plan + test status), commit `4448db1e` (correct for WIP branch)
+- **P0-1:** Commit `6aea444c` — `engine/ledger.py`: removed silent `try/except NameError` suppression; `_p0_human_gate` defined and called directly; fail-closed.
+- **P0-2:** Commit `12429592` — `engine/multi_file_patcher.py`: removed fuzzy/normalized matching from `_find_patch_location_strict`; exact-match only; `ValueError` on mismatch.
+- **P0-3:** Commit `85e9d1d3` — `engine/correlation_engine.py`: removed silent `__getattr__` no-op lambda; missing attributes raise `AttributeError`.
+- **P1-3:** Already resolved in `overnight/budget_manager.py:34-38` — `platform.system()` guard; `fcntl` imported only on non-Windows, `None` on Windows.
 - **Quarantined artifacts:** `C:\Users\swiig\aider-quarantine\20261228-175842` (including stray shell-artifact file)
 - **Python:** 3.14.0 (Windows 11)
 - **Test collection:** 1000+ tests collected successfully

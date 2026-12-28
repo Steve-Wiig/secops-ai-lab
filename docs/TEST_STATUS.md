@@ -1,6 +1,6 @@
 # Test Status — SOC Autopilot Security Lab
 
-**Phase:** 0 — Read-only diagnostic. No source modified.  
+**Phase:** 0 → Phase 1 P0 complete. P0-1, P0-2, P0-3 implemented and committed on branch `wip/pre-aider-20261228-175842`. Source modified: `engine/ledger.py`, `engine/multi_file_patcher.py`, `engine/correlation_engine.py`.  
 **Python:** 3.14.0 (Windows 11, AMD64)  
 **Date:** 2026-12-28
 
@@ -64,6 +64,17 @@ python -m compileall -q .
 | `tests/test_*.py` (AF_UNIX) | `pytest.mark.linux_only` | Windows | Automatically skipped by pytest |
 
 ---
+
+## P0 Test Results (Verified)
+
+| Test File | Tests | Result | Notes |
+|-----------|-------|--------|-------|
+| `tests/test_ledger.py` | 5 | PASSED | P0-1: `_p0_human_gate` fail-closed, human_verified enforcement, type/schema validation |
+| `tests/test_multi_file_patcher.py` | 7 | PASSED | P0-2: exact-match success, mismatch fail-closed, no-match fail-closed, path traversal blocked |
+| `tests/test_mutation_boundary.py` | 6 passed, 1 deselected | PASSED | P0-2: exact match, ambiguous rejected, normalized match rejected, no match rejected, path traversal; symlink test deselected (Windows `WinError 1314` — admin privileges required for symlink creation, pre-existing) |
+| `tests/test_correlation_engine.py` | 6 | PASSED | P0-3: missing attribute/method raises `AttributeError`, existing methods work, ingest groups alerts, get_summary keys |
+
+**Total: 24 passed, 1 deselected (pre-existing Windows symlink privilege issue)**
 
 ## Quality Gate Status
 
