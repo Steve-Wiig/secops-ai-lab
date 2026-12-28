@@ -28,7 +28,14 @@ import threading
 from collections import deque
 from pathlib import Path
 from typing import Dict, Optional
-import fcntl
+import logging
+import platform
+
+# fcntl is Unix-only; on Windows we use a no-op fallback for file locking
+if platform.system() != "Windows":
+    import fcntl
+else:
+    fcntl = None  # type: ignore[assignment]
 
 import logging
 
@@ -142,7 +149,8 @@ class APIBudgetManager:
         self.usage_file.parent.mkdir(parents=True, exist_ok=True)
 
         with self.lock_file.open("a+") as lock_handle:
-            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+            if fcntl is not None:
+                fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
             try:
                 with self._lock:
                     self._usage = self._load_usage()
@@ -163,7 +171,8 @@ class APIBudgetManager:
                     self._save_usage()
                     return True
             finally:
-                fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+                if fcntl is not None:
+                    fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
 
     def record_call(self, provider: str):
         """Record a single API call."""

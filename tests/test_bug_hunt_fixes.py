@@ -269,7 +269,11 @@ def test_call_thehive_api_rejects_parameter_hash_mismatch():
         decision_id="d1", incident_id="i1", action="ENRICH",
         target="thehive", parameters_hash="wrong_hash", expiration=exp,
     )
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {"id": "case-123"}
     mock_session = MagicMock()
+    mock_session.post.return_value = mock_response
     adapter._session = mock_session
 
     with pytest.raises(RuntimeError, match="parameter hash mismatch"):

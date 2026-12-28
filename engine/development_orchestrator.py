@@ -33,6 +33,7 @@ The state machine is strictly enforced and cannot skip steps or transition backw
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence, List
+import hashlib
 
 from engine.aider_development_worker import AiderWorkerResult
 from engine.development_worker_dispatch import (
@@ -124,8 +125,12 @@ def run_development_cycle(
     # We use the backend name + model as the generator ID for traceability
     generator_id = f"aider-{dispatch_result.backend}-{worker_result.model_name}"
 
+    diff_hash = int(
+        hashlib.sha256(worker_result.diff.encode("utf-8")).hexdigest()[:8],
+        16,
+    ) & _CANDIDATE_ID_HASH_MASK
     candidate = DevelopmentCandidate.from_diff(
-        candidate_id=f"candidate-{hash(worker_result.diff) & _CANDIDATE_ID_HASH_MASK}",
+        candidate_id=f"candidate-{diff_hash}",
         base_commit="HEAD",
         diff_text=worker_result.diff,
         changed_files=list(worker_result.changed_files),
