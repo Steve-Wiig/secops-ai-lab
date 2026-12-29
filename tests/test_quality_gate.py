@@ -39,9 +39,21 @@ def test_is_async_context_excludes_overnight_mixed_separators():
     assert not is_async_context(mixed_path)
 
 
-def test_is_async_context_includes_engine_files():
-    """engine/ files remain async context (real P1 warnings still detected)."""
+def test_is_async_context_excludes_autonomous_aider_loop():
+    """autonomous_aider_loop.py is a synchronous worker; not async context."""
     filepath = os.path.join(".", "engine", "autonomous_aider_loop.py")
+    assert not is_async_context(filepath)
+
+
+def test_is_async_context_excludes_block_worker():
+    """block_worker.py is a synchronous Redis worker; not async context."""
+    filepath = os.path.join(".", "engine", "block_worker.py")
+    assert not is_async_context(filepath)
+
+
+def test_is_async_context_includes_other_engine_files():
+    """Other engine/ files (not in NON_ASYNC_FILES) remain async context."""
+    filepath = os.path.join(".", "engine", "correlation_engine.py")
     assert is_async_context(filepath)
 
 
