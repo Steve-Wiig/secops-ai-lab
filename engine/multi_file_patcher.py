@@ -2,9 +2,9 @@ import os
 """
 engine/multi_file_patcher.py
 ----------------------------
-Applies atomic multi-file SEARCH/REPLACE blocks with LENIENT FUZZY MATCHING.
-IMPROVEMENT #13: normalize indentation + variable window so slightly-off
-SEARCH blocks still locate their target region.
+Applies atomic multi-file SEARCH/REPLACE blocks with exact-match enforcement.
+Only exact substring matches are accepted. Non-matching or ambiguous SEARCH
+blocks are rejected with ValueError (fail-closed).
 """
 import re
 import time
