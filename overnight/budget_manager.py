@@ -41,6 +41,13 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+if fcntl is None:
+    logger.warning(
+        "fcntl is not available on this platform (Windows). "
+        "File locking is disabled; API budget enforcement is not "
+        "protected against concurrent processes."
+    )
+
 ROOT = Path(__file__).resolve().parent.parent
 USAGE_FILE = ROOT / "overnight" / "api_usage.json"
 LOCK_FILE = ROOT / "overnight" / "api_usage.lock"
