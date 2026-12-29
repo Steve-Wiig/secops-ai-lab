@@ -81,7 +81,7 @@ None at the repository-wide level. Individual modules have test coverage (see Ti
 |----------|--------|-------|
 | `README.md` | ✅ Aligned | Describes project as experimental research lab, not production-ready |
 | `ARCHITECTURE.md` | ✅ Aligned | Marks components as experimental; distinguishes runtime from tooling |
-| `SECURITY_MODEL.md` | ❌ Does not exist | Referenced by VALIDATION_REPORT.md but not present in repository |
+| `SECURITY_MODEL.md` | ✅ Exists at `docs/SECURITY_MODEL.md` | Trust lifecycle principles and non-negotiable rules; does not claim enforcement of any unwired INTEGRATION_GAP control |
 | `CURRENT_RUNTIME_MAP.md` | ❌ Does not exist | Referenced by VALIDATION_REPORT.md but not present in repository |
 | `SECURITY.md` | ✅ Exists | Security policy and reporting guidance |
 
