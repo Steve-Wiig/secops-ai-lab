@@ -110,23 +110,6 @@ class ModelRegistryClient:
             self.load_config()
         return self._routing_config
 
-    def initialize_schema(self) -> None:
-        """Initialize the database schema by creating required indexes.
-
-        This method should be called explicitly during application setup,
-        not as a side effect of getting a connection. It creates the index
-        on the adapter_id column for query performance.
-
-        Raises:
-            DatabaseError: If a database operation fails during schema initialization.
-        """
-        try:
-            conn = self._connection
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_adapter_id ON model_registry(adapter_id)")
-            conn.commit()
-        except sqlite3.Error as e:
-            raise DatabaseError(f"Database error initializing schema: {e}")
-
     @property
     def _connection(self) -> sqlite3.Connection:
         """Get or create a database connection.

@@ -46,13 +46,13 @@ def _alert_with_level(level: int) -> dict:
     return alert
 
 
-# (rule_level, expected_stream, expected_maxlen)
+# (rule_level, expected_severity, expected_stream, expected_priority, expected_maxlen)
 SEVERITY_CASES = [
-    (5, "alerts:critical", 10000),
-    (4, "alerts:high", 20000),
-    (3, "alerts:medium", 50000),
-    (2, "alerts:low", 100000),
-    (0, "alerts:low", 100000),
+    (12, 5, "alerts:critical", 1, 10000),
+    (10, 4, "alerts:high", 2, 20000),
+    (7, 3, "alerts:medium", 3, 50000),
+    (2, 1, "alerts:low", 5, 100000),
+    (0, 1, "alerts:low", 5, 100000),
 ]
 
 
@@ -67,8 +67,18 @@ def mock_redis_client():
 
 # --- Valid request / all severity streams ---
 
-@pytest.mark.parametrize("level,stream,maxlen", SEVERITY_CASES)
-def test_valid_signed_request_enqueues(mock_redis_client, level, stream, maxlen):
+@pytest.mark.parametrize(
+    "level,expected_severity,expected_stream,expected_priority,expected_maxlen",
+    SEVERITY_CASES,
+)
+def test_valid_signed_request_enqueues(
+    mock_redis_client,
+    level,
+    expected_severity,
+    expected_stream,
+    expected_priority,
+    expected_maxlen,
+):
     alert = _alert_with_level(level)
     body = json.dumps(alert).encode("utf-8")
     headers = _headers_with_sig(body)
@@ -76,20 +86,18 @@ def test_valid_signed_request_enqueues(mock_redis_client, level, stream, maxlen)
     assert resp.status_code == 202, resp.text
     data = resp.json()
     assert "correlation_id" in data
-    assert data["stream"] == stream
+    assert data["stream"] == expected_stream
     assert "alert_id" in data
     assert len(data["alert_id"]) == 32
 
     mock_redis_client.xadd.assert_called_once()
     call_args = mock_redis_client.xadd.call_args
-    assert call_args[0][0] == stream
+    assert call_args[0][0] == expected_stream
     payload = call_args[0][1]
     assert payload["alert_id"] == data["alert_id"]
     assert payload["correlation_id"] == data["correlation_id"]
-    assert payload["severity"] == str(level)
-    assert payload["priority"] == str(
-        {5: 1, 4: 2, 3: 3, 2: 4, 0: 5}[level]
-    )
+    assert payload["severity"] == str(expected_severity)
+    assert payload["priority"] == str(expected_priority)
     assert payload["attempt"] == "0"
     assert "raw_alert" in payload
     assert "sanitized_payload" in payload
@@ -97,7 +105,72 @@ def test_valid_signed_request_enqueues(mock_redis_client, level, stream, maxlen)
     assert payload["agent_name"] == "web-01"
     assert payload["rule_id"] == "1001"
     assert "received_at" in payload
-    assert call_args[1]["maxlen"] == maxlen
+    assert call_args[1]["maxlen"] == expected_maxlen
+
+
+# --- New banding contract tests ---
+
+@pytest.mark.parametrize(
+    "level,stream",
+    [
+        (7, "alerts:medium"),
+        (10, "alerts:high"),
+        (12, "alerts:critical"),
+        (2, "alerts:low"),
+    ],
+)
+def test_level_routes_to_correct_stream(mock_redis_client, level, stream):
+    """Wazuh level bands to the correct severity stream (not clamped to critical)."""
+    alert = _alert_with_level(level)
+    body = json.dumps(alert).encode("utf-8")
+    headers = _headers_with_sig(body)
+    resp = client.post("/api/alerts", content=body, headers=headers)
+    assert resp.status_code == 202, resp.text
+
+    # xadd call args: (stream_name, fields_dict)
+    call_args = mock_redis_client.xadd.call_args
+    assert call_args[0][0] == stream
+
+
+def test_fim_level7_no_longer_critical(mock_redis_client):
+    """FIM rule.level 7 -> alerts:medium (banding), NOT alerts:critical (old clamp)."""
+    alert = dict(FIM_ALERT)
+    body = json.dumps(alert).encode("utf-8")
+    headers = _headers_with_sig(body)
+    resp = client.post("/api/alerts", content=body, headers=headers)
+    assert resp.status_code == 202, resp.text
+
+    call_args = mock_redis_client.xadd.call_args
+    assert call_args[0][0] == "alerts:medium", call_args[0][0]
+    fields = call_args[0][1]
+    assert fields["severity"] == "3"
+    from engine.queue_priority import severity_to_priority
+
+    assert fields["priority"] == str(severity_to_priority(3))
+
+
+def test_severity_and_priority_fields_consistent(mock_redis_client):
+    """XADD severity matches banding and priority matches severity_to_priority."""
+    from engine.queue_priority import severity_to_priority
+
+    expected = {
+        7: (3, 3),   # level -> (severity, priority)
+        10: (4, 2),
+        12: (5, 1),
+        2: (1, 5),
+    }
+    for level, (sev, prio) in expected.items():
+        mock_redis_client.reset_mock()
+        alert = _alert_with_level(level)
+        body = json.dumps(alert).encode("utf-8")
+        headers = _headers_with_sig(body)
+        resp = client.post("/api/alerts", content=body, headers=headers)
+        assert resp.status_code == 202, resp.text
+
+        fields = _xadd_fields(mock_redis_client)
+        assert fields["severity"] == str(sev), (level, fields)
+        assert fields["priority"] == str(prio), (level, fields)
+        assert fields["priority"] == str(severity_to_priority(sev))
 
 
 # --- Auth failures (no enqueue) ---

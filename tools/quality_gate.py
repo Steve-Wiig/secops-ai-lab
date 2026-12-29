@@ -53,13 +53,15 @@ NON_ASYNC_FILES = {
     'deferred_dedup.py', 'queue_backpressure_check.py',
     'verify_dashboard.py', 'analyze_escalations_readonly.py',
     'analyze_escalations_readonly_v2.py',
+    'autonomous_aider_loop.py',  # Synchronous worker loop; time.sleep is intentional backoff
+    'block_worker.py',           # Synchronous Redis worker; time.sleep is intentional backoff
 }
 NON_ASYNC_PREFIXES = ('overnight/',)
 
 def is_async_context(filepath):
     """Check if file could contain async routes."""
-    rel = os.path.relpath(filepath, '.')
-    parts = rel.split(os.sep)
+    rel = os.path.relpath(filepath, '.').replace(os.sep, '/')
+    parts = rel.split('/')
     if any(d in NON_ASYNC_DIRS for d in parts):
         return False
     if os.path.basename(rel) in NON_ASYNC_FILES:

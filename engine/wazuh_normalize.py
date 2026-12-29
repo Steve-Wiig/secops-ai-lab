@@ -18,9 +18,12 @@ or generated UUIDs.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from engine.soc_triage_pipeline import REQUIRED_ALERT_FIELDS
+
+logger = logging.getLogger(__name__)
 
 # Canonical alert schema: every permitted nested path, expressed as a tuple of
 # keys. A source field survives normalization only if it resolves to one of
@@ -67,6 +70,82 @@ FLAT_TO_CANONICAL: dict[str, tuple[str, ...]] = {
 }
 
 _FLAT_AGENT_KEY = "agent"
+
+# Wazuh rule.level (0-15) -> internal severity (1-5) banding.
+#
+# Approved banding table:
+#   rule.level 0-3   -> severity 1 (low)
+#   rule.level 4-6   -> severity 2 (low)
+#   rule.level 7-9   -> severity 3 (medium)
+#   rule.level 10-11 -> severity 4 (high)
+#   rule.level 12-15 -> severity 5 (critical)
+#
+# Each entry is (inclusive_upper_bound, severity). A level is banded by the
+# first entry whose upper bound is >= the (clamped) level. Output is always
+# in 1..5; there is no severity 0 on the internal scale.
+WAZUH_LEVEL_BANDING: tuple[tuple[int, int], ...] = (
+    (3, 1),   # 0-3  -> low
+    (6, 2),   # 4-6  -> low
+    (9, 3),   # 7-9  -> medium
+    (11, 4),  # 10-11 -> high
+    (15, 5),  # 12-15 -> critical
+)
+
+WAZUH_LEVEL_MIN = 0
+WAZUH_LEVEL_MAX = 15
+
+# Default severity when rule.level is missing or unparseable (medium).
+WAZUH_LEVEL_DEFAULT_SEVERITY = 3
+
+
+def wazuh_level_to_severity(rule_level: Any) -> int:
+    """Map a Wazuh rule.level to an internal severity (1-5).
+
+    Wazuh rule.level runs 0-15. The legacy implementation clamped it to
+    0-5, which collapsed nearly every detection into severity 5
+    (critical). This function bands levels per WAZUH_LEVEL_BANDING so that
+    alert routing, MAXLEN distribution, and block-proposal gating are
+    meaningful.
+
+    Args:
+        rule_level: A Wazuh rule.level as int or numeric string
+            (Wazuh sometimes emits "10"). None, missing, or unparseable
+            values fall back to the documented medium default (3).
+
+    Returns:
+        Internal severity in 1..5 (5=critical, 4=high, 3=medium, <=2=low).
+        Never raises.
+    """
+    # Missing -> documented medium default.
+    if rule_level is None:
+        logger.warning(
+            "wazuh_level_to_severity: missing rule.level; defaulting to "
+            "severity %d (medium)",
+            WAZUH_LEVEL_DEFAULT_SEVERITY,
+        )
+        return WAZUH_LEVEL_DEFAULT_SEVERITY
+
+    # Parse int or numeric string.
+    try:
+        level = int(rule_level)
+    except (TypeError, ValueError):
+        logger.warning(
+            "wazuh_level_to_severity: unparseable rule.level %r; defaulting "
+            "to severity %d (medium)",
+            rule_level,
+            WAZUH_LEVEL_DEFAULT_SEVERITY,
+        )
+        return WAZUH_LEVEL_DEFAULT_SEVERITY
+
+    # Clamp to the valid Wazuh range FIRST, then band (99 -> 5, -1 -> 1).
+    level = max(WAZUH_LEVEL_MIN, min(WAZUH_LEVEL_MAX, level))
+
+    for upper_bound, severity in WAZUH_LEVEL_BANDING:
+        if level <= upper_bound:
+            return severity
+
+    # Unreachable: banding covers 0..15, but keep a safe fallthrough.
+    return 5  # critical (top of internal scale)
 
 
 def _get_path(src: dict[str, Any], keys: tuple[str, ...]) -> Any:

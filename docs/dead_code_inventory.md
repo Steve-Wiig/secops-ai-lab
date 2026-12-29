@@ -1,8 +1,21 @@
-# Dead Code Inventory (Track B2)
+# DEAD CODE INVENTORY — STALE / SUPERSEDED ⚠️
 
-**Generated:** 2026-11-15  
-**Scope:** `engine/`, `overnight/`, `tools/`, `orchestrator/`  
+**Generated:** 2026-11-15 (stale)  
+**Superseded by:** `docs/DEAD_CODE_REMOVAL_CANDIDATES.md` (census dated 2026-12-28)  
 **Guardrail Notice:** Inventory only; no functions have been deleted.
+
+## ⚠️ STALE INVENTORY NOTICE
+
+This inventory (generated 2026-11-15) is **stale and superseded**. A full dead-code census performed on 2026-12-28 found that **29 of 66 Category 1 candidates (44%) actually have callers** — primarily in test files, CLI scripts, runtime modules, or internal module usage. The inventory over-flagged dead code.
+
+**Current source of truth:** `docs/DEAD_CODE_REMOVAL_CANDIDATES.md`
+
+Do not use this inventory for deletion decisions. Use `docs/DEAD_CODE_REMOVAL_CANDIDATES.md` instead.
+
+---
+
+**Original scope:** `engine/`, `overnight/`, `tools/`, `orchestrator/`  
+**Original guardrail:** Inventory only; no functions have been deleted.
 
 ## Executive Summary
 

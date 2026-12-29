@@ -1219,10 +1219,6 @@ def _set_auto_fix_outcome(outcome, legacy_result):
     return legacy_result
 
 
-def get_last_auto_fix_outcome():
-    return _AUTO_FIX_LAST_OUTCOME
-
-
 def _handle_protected_kernel(rel_target, file_path, issue):
     if is_protected(rel_target):
         print(f"       🛡️ PROTECTED KERNEL: {rel_target} is not writable by the autonomous path.")

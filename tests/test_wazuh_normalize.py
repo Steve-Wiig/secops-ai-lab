@@ -9,6 +9,7 @@ from engine.wazuh_normalize import (
     CANONICAL_ALERT_SCHEMA,
     FLAT_TO_CANONICAL,
     normalize_wazuh_alert,
+    wazuh_level_to_severity,
 )
 from engine.soc_triage_pipeline import REQUIRED_ALERT_FIELDS
 
@@ -291,3 +292,57 @@ def test_malformed_input_returns_reason_not_raise(bad_input):
         pytest.fail(f"normalize_wazuh_alert raised {type(exc).__name__}: {exc}")
     assert payload is None
     assert isinstance(err, str) and err
+
+
+# ── Wazuh level -> internal severity banding ──────────────────────────
+
+BANDING_CASES = [
+    (0, 1),
+    (1, 1),
+    (2, 1),
+    (3, 1),
+    (4, 2),
+    (5, 2),
+    (6, 2),
+    (7, 3),
+    (8, 3),
+    (9, 3),
+    (10, 4),
+    (11, 4),
+    (12, 5),
+    (13, 5),
+    (14, 5),
+    (15, 5),
+]
+
+
+@pytest.mark.parametrize("level,expected", BANDING_CASES)
+def test_banding_all_levels(level, expected):
+    """Every Wazuh level 0..15 bands to the approved internal severity."""
+    assert wazuh_level_to_severity(level) == expected
+
+
+def test_missing_level_defaults_medium():
+    """None and absent rule.level default to severity 3 (medium)."""
+    assert wazuh_level_to_severity(None) == 3
+    assert wazuh_level_to_severity({"rule": {}}.get("rule", {}).get("level")) == 3
+
+
+def test_numeric_string_level():
+    """Wazuh sometimes emits rule.level as a numeric string."""
+    assert wazuh_level_to_severity("10") == 4
+    assert wazuh_level_to_severity("7") == 3
+
+
+def test_unparseable_level_defaults_medium():
+    """Unparseable levels default to severity 3 (medium) and never raise."""
+    for bad in ["abc", {}, [], "7.5", object()]:
+        assert wazuh_level_to_severity(bad) == 3
+
+
+def test_out_of_range_clamped():
+    """Out-of-range levels clamp to [0,15] first, then band (99 -> 5, -1 -> 1)."""
+    assert wazuh_level_to_severity(99) == 5
+    assert wazuh_level_to_severity(-1) == 1
+    assert wazuh_level_to_severity(100) == 5
+    assert wazuh_level_to_severity(-999) == 1

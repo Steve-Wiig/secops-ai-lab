@@ -7,12 +7,8 @@ import json
 import uuid
 from typing import List, Dict, Set, Any
 
-from typing import Any, List, Dict
-
-from typing import Any, List, Dict
 
 from dataclasses import dataclass, field
-from typing import Any, List, Dict
 
 @dataclass
 class CorrelationState:
@@ -37,10 +33,6 @@ class CorrelationState:
         
     def get_incidents(self) -> List[Any]:
         return self._incidents
-        
-    def __getattr__(self, name: str) -> Any:
-        return lambda *args, **kwargs: []
-
 
 
 @dataclass

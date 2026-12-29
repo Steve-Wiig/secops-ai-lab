@@ -23,9 +23,11 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from prometheus_client import CollectorRegistry, CONTENT_TYPE_LATEST, Counter as PromCounter, Gauge as PromGauge, generate_latest
 
-from engine.intake_wazuh import calculate_severity
+from engine.wazuh_normalize import (
+    normalize_wazuh_alert,
+    wazuh_level_to_severity,
+)
 from engine.queue_priority import severity_to_priority
-from engine.wazuh_normalize import normalize_wazuh_alert
 from engine.observability import (
     correlation_context,
     get_correlation_id,
@@ -289,7 +291,9 @@ async def receive_alert(request: Request) -> Any:
             return JSONResponse(status_code=400, content={"error": "validation_failed"})
 
         # Severity is read from the canonical nested payload (rule.level).
-        severity = calculate_severity(sanitized_payload)
+        severity = wazuh_level_to_severity(
+            sanitized_payload.get("rule", {}).get("level")
+        )
 
         # --- Deterministic alert_id from canonical nested fields ---
         agent = sanitized_payload.get("agent") or {}

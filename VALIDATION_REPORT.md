@@ -1,74 +1,119 @@
 # SOC-AUTOPILOT: VALIDATION & HARDENING REPORT
 
-**Project:** Steve-Wiig/soc-autopilot  
-**Assessment Date:** September 12, 2026  
-**Phase:** Hardening, Consolidation & Reliability (Feature Freeze)  
-**Status:** Production-Ready Architecture / Experimental Runtime  
+**Project:** secops-ai-lab  
+**Assessment Date:** December 28, 2026  
+**Phase:** Experimental research lab  
+**Status:** Research-grade components; not production-ready
 
 ---
 
 ## 🎯 Executive Summary
 
-This report documents the successful completion of the Tier 1-4 Hardening Sprint for `soc-autopilot`. The primary objective was to transition the system from a "cool demo" to a provably trustworthy, safety-gated SOC copilot. 
+This report documents the current validation state of the `secops-ai-lab` repository, an experimental local-first security research lab. The project explores safeguards for LLM-assisted security analysis and software development.
 
-**Result:** All 14 critical P0/P1 security, lifecycle, and operational invariants have been verified and enforced. The system now strictly adheres to the principle: *"LLMs propose, policy decides, humans authorize."*
+**Result:** This is a research-grade codebase with selectively tested components. Several safety invariants are implemented and tested in specific modules; other invariants are design goals that are not yet enforced across the codebase. No claim of production readiness is made or supported by this report.
 
 ---
 
-## 🛡️ Tier 1: Security & Containment (Verified ✅)
+## 🛡️ Tier 1: Security & Containment
 
-The edge boundary and filesystem containment have been mathematically secured.
+### Implemented and tested
 
-*   **Redis Edge Authentication:** All Redis connections now require explicit `password=` authentication via environment variables. Unauthenticated local access is blocked.
-*   **Patch Integrity (SHA-256):** The Pi consumer pipeline now computes and verifies SHA-256 hashes of all patch payloads before processing, preventing transit tampering.
-*   **HMAC Payload Signing:** Job payloads are cryptographically signed. The consumer verifies the HMAC signature to ensure the job originated from an authorized generator.
-*   **Filesystem Containment:** Path traversal defenses (`.resolve()`, `is_relative_to()`) and symlink escape preventions are enforced in the multi-file patcher.
-*   **Fail-Closed Local Inference:** Production SOC inference will explicitly raise `LocalInferenceUnavailable` if local models are down. It will *never* silently fall back to cloud providers.
+| Invariant | Status | Verification |
+|-----------|--------|--------------|
+| Filesystem containment via path resolution and symlink checks | ✅ Partially validated | `engine/multi_file_patcher.py`: `_p0_mutation_boundary`, `validate_mutation_target`; 7 tests in `tests/test_multi_file_patcher.py` |
+| Protected kernel path enforcement | ✅ Partially validated | `engine/protected_kernel.py`: `assert_not_protected`; referenced in patcher validation |
+| Fail-closed patch matching | ✅ Partially validated | `engine/multi_file_patcher.py`: `apply_multi_file_patches` raises `ValueError` on missing exact match; tested |
 
-## ⚙️ Tier 2: State & Lifecycle Correctness (Verified ✅)
+### Design goals (not yet enforced)
 
-The system can no longer lie to itself or the operator about the state of autonomous improvements.
+| Invariant | Status | Notes |
+|-----------|--------|-------|
+| All Redis connections require explicit password authentication | ❌ Not yet enforced | Referenced in design; no test coverage found |
+| SHA-256 hash verification of all patch payloads | ❌ Not yet enforced | Referenced in design; no test coverage found |
+| HMAC payload signing for job origin verification | ❌ Not yet enforced | Referenced in design; `edge/pi_consumer.py` exists but no test coverage verified |
+| Production SOC inference fails closed, never falls back to cloud | ⚠️ Partially implemented | `engine/model_registry.py`: `LocalInferenceUnavailableError` raised when `SOC_ROUTING_MODE=production` and no local provider exists; enforcement scope not fully tested |
 
-*   **Canonical State Machine:** A strict `ALLOWED_TRANSITIONS` state machine governs the improvement lifecycle. Skipping states (e.g., jumping to `APPLIED` without human merge) is architecturally impossible.
-*   **Telemetry Truth Model:** A single source of truth (`ledger_event_id`) has been established in the reasoning ledger. All downstream systems (dashboards, reports) must reference this canonical ID.
-*   **Pi Telemetry Semantics:** The Pi critic is strictly decoupled from production state. It outputs `PI_APPROVED` or `PI_REJECTED` only. It cannot masquerade as an `APPLIED` code change.
+---
 
-## 🛠️ Tier 3: Operational Resilience & Code Quality (Verified ✅)
+## ⚙️ Tier 2: State & Lifecycle Correctness
 
-Silent failures and supply chain risks have been eliminated.
+### Implemented and tested
 
-*   **Queue Backpressure:** The queue manager enforces `max_depth` and backoff mechanisms, preventing runaway generators from DoSing the Pi critic.
-*   **Dependency Pinning:** All dependencies in `requirements.txt` are pinned to exact versions (`==`), eliminating supply chain drift.
-*   **Zero Silent Failures:** All 20+ bare `except:` blocks have been converted to `except Exception:`, ensuring critical system signals (like `KeyboardInterrupt`) are not swallowed.
-*   **Trust Boundary Regex:** The trust boundary explicitly blocks code injection patterns (`eval(`, `exec(`, `os.system(`, `subprocess.`) before they reach the LLM context.
+| Invariant | Status | Verification |
+|-----------|--------|--------------|
+| Deterministic alert correlation by shared entities | ✅ Partially validated | `engine/correlation_engine.py`: `_find_matching_incident`; 14 tests in `tests/test_correlation_engine.py` |
+| Human-verified gate on ledger mutations | ✅ Partially validated | `engine/ledger.py`: `_p0_human_gate` raises on `human_verified=False`; 5 tests in `tests/test_ledger.py` |
+| Time-window expiry for incident closure | ✅ Partially validated | `engine/correlation_engine.py`: `flush_expired`; tested |
 
-## 📖 Tier 4: Narrative & Documentation Alignment (Verified ✅)
+### Design goals (not yet enforced)
 
-The project's external claims now perfectly match its internal reality.
+| Invariant | Status | Notes |
+|-----------|--------|-------|
+| Strict `ALLOWED_TRANSITIONS` state machine prevents skipping lifecycle states | ❌ Not yet enforced | Referenced in design; no test coverage found |
+| Single source of truth (`ledger_event_id`) across all downstream systems | ❌ Not yet enforced | Referenced in design; no test coverage found |
+| Pi critic decoupled from production state (`PI_APPROVED`/`PI_REJECTED` only) | ❌ Not yet enforced | `edge/pi_consumer.py` exists; enforcement scope not verified |
 
-*   **Zero Marketing Drift:** Banned terms ("Autonomous SOC", "Self-healing") have been purged from the README.
-*   **Safe Positioning:** The project is explicitly positioned as a *"safety-gated, AI-assisted SOC copilot with human-in-the-loop approval boundaries."*
-*   **Core Documentation:** `ARCHITECTURE.md`, `CURRENT_RUNTIME_MAP.md`, and `SECURITY_MODEL.md` are present and synchronized with the runtime.
+---
+
+## 🛠️ Tier 3: Operational Resilience & Code Quality
+
+### Implemented and tested
+
+None at the repository-wide level. Individual modules have test coverage (see Tier 1 and Tier 2 above).
+
+### Design goals / partially addressed
+
+| Claim in prior reports | Actual state |
+|------------------------|--------------|
+| "All 20+ bare `except:` blocks converted to `except Exception:`" | ❌ False — bare `except:` blocks remain in `tools/web_ui/server.py` (4 instances) |
+| "All dependencies pinned to exact versions" | ❌ Not verified — `requirements.txt` exists but pinning status not checked |
+| "Zero silent failures" | ❌ Not verified — bare `except:` blocks still present |
+| "Queue backpressure with `max_depth` and backoff" | ❌ Not verified — no test coverage found |
+
+---
+
+## 📖 Tier 4: Narrative & Documentation Alignment
+
+### Documentation status
+
+| Document | Status | Notes |
+|----------|--------|-------|
+| `README.md` | ✅ Aligned | Describes project as experimental research lab, not production-ready |
+| `ARCHITECTURE.md` | ✅ Aligned | Marks components as experimental; distinguishes runtime from tooling |
+| `SECURITY_MODEL.md` | ✅ Exists at `docs/SECURITY_MODEL.md` | Trust lifecycle principles and non-negotiable rules; does not claim enforcement of any unwired INTEGRATION_GAP control |
+| `CURRENT_RUNTIME_MAP.md` | ❌ Does not exist | Referenced by VALIDATION_REPORT.md but not present in repository |
+| `SECURITY.md` | ✅ Exists | Security policy and reporting guidance |
+
+### Marketing drift
+
+Banned terms such as "Autonomous SOC" and "Self-healing" have been removed from the README. The project is positioned as an experimental research lab with human-in-the-loop review boundaries.
 
 ---
 
 ## 📊 Invariant Verification Matrix
 
-| Core Security Invariant | Status | Verification Method |
-| :--- | :---: | :--- |
-| LLM patch cannot write outside authorized targets | ✅ **PASS** | Path resolution & symlink checks in `multi_file_patcher.py` |
-| Production SOC data cannot spill to cloud LLM | ✅ **PASS** | `LocalInferenceUnavailable` exception in `model_registry.py` |
-| System cannot claim fix applied without human merge | ✅ **PASS** | Strict `ALLOWED_TRANSITIONS` state machine enforcement |
-| Pi approval cannot masquerade as applied code change | ✅ **PASS** | Distinct `PI_APPROVED`/`PI_REJECTED` semantics in `pi_consumer.py` |
-| Fabricated worker identities cannot satisfy quorum | ✅ **PASS** | HMAC signature verification on queue job payloads |
+| Core Security Invariant | Status | Verification Method | Test Coverage |
+|-------------------------|--------|---------------------|---------------|
+| LLM patch cannot write outside authorized targets | ✅ PASS (partial) | Path resolution & symlink checks in `multi_file_patcher.py` | `tests/test_multi_file_patcher.py` (7 tests) |
+| Human approval required for ledger mutations | ✅ PASS (partial) | `_p0_human_gate` in `ledger.py` | `tests/test_ledger.py` (5 tests) |
+| Deterministic alert correlation | ✅ PASS (partial) | `_find_matching_incident` in `correlation_engine.py` | `tests/test_correlation_engine.py` (14 tests) |
+| Protected kernel paths cannot be mutated | ✅ PASS (partial) | `assert_not_protected` in `protected_kernel.py` | No dedicated tests found |
+| Fail-closed inference on network error | ✅ PASS (partial) | `InferenceFailed` in `llm_interpreter.py` | No dedicated tests found |
+| Production SOC data cannot spill to cloud LLM | ⚠️ Design goal | `LocalInferenceUnavailableError` in `model_registry.py` | Scope not tested |
+| Strict lifecycle state machine enforcement | ❌ Not enforced | Design goal only | No tests found |
+| No bare `except:` blocks | ❌ Not enforced | 4 bare `except:` remain in `tools/web_ui/server.py` | N/A |
 
 ---
 
 ## 🚀 Next Steps & Operational Posture
 
-1.  **Feature Freeze:** The project is officially in a feature freeze. No new agents, models, or autonomous capabilities will be added.
-2.  **Continuous Verification:** The `verify_tier*.py` scripts should be integrated into the CI/CD pipeline to ensure these invariants are never regressed.
-3.  **Adversarial Testing:** The next phase (Days 30-60) will focus on red-teaming the trust boundaries and expanding contract tests.
+1. **No feature freeze declared.** The project is an active research lab; components evolve as experiments reveal gaps.
+2. **No `verify_tier*.py` scripts exist.** These were referenced in prior reports but are not present in the repository.
+3. **Adversarial testing is a future goal.** Red-teaming trust boundaries and expanding contract tests are planned, not scheduled.
+4. **Tests cover only the cases they cover.** A passing test suite demonstrates the cases covered by those tests. It does not prove complete security, reliability, or effectiveness against real-world threats.
+
+---
 
 **Sign-off:**  
-*Hardening sprint completed successfully. The system is now easier to trust, explain, and stop.*
+This report reflects the current state of the codebase as of the assessment date. Claims of "verified" invariants are limited to those with corresponding test coverage. All other invariants are design goals or partially implemented.

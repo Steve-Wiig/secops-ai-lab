@@ -1,8 +1,8 @@
 # Local-First Security Workflow Research
 
-An independent, in-progress project exploring practical safeguards for LLM-assisted security analysis and software development.
+An independent, experimental research lab exploring practical safeguards for LLM-assisted security analysis and software development.
 
-> **Status: Active development.** This repository is an experimental engineering project, not a production-ready security platform. The current focus is improving the development workflow with Aider and experimenting with a local LLM review swarm while continuing to test and harden the underlying code.
+> **Status: Active development.** This repository is an experimental research lab, not a production security platform. Components are research-grade and may be incomplete, unintegrated, or unverified. The current focus is improving the development workflow with Aider and experimenting with a local LLM review swarm while continuing to test and harden the underlying code. Nothing here should be used for unattended incident response or production security operations.
 
 ## Purpose
 
