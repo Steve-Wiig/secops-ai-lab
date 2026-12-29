@@ -50,7 +50,12 @@ def test_symlink_escape_rejected(tmp_path):
     outside = tmp_path / "outside.py"
     outside.write_text("evil")
     link = repo / "link.py"
-    link.symlink_to(outside)
+    try:
+        link.symlink_to(outside)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(
+            f"Symlink creation not supported on this platform: {exc}"
+        )
     with pytest.raises(ValueError, match="escapes repository"):
         validate_mutation_target(repo, set(), Path("link.py"))
 
