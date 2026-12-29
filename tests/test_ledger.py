@@ -1,3 +1,5 @@
+import pytest
+
 import engine.ledger as ledger_module
 from engine.ledger import LedgerEvent, LedgerEventType
 
@@ -50,24 +52,18 @@ def test_ledger_event_creation_fails_when_human_gate_undefined():
 
 def test_ledger_event_creation_validates_type():
     """LedgerEvent rejects invalid type values (with human_verified present)."""
-    try:
+    with pytest.raises(ValueError, match="type must be a valid LedgerEventType"):
         LedgerEvent(
             type="NOT_A_VALID_TYPE",
             payload={"human_verified": True},
         )
-        assert False, "Expected ValueError for invalid type"
-    except ValueError:
-        pass
 
 
 def test_ledger_event_creation_validates_schema_version():
     """LedgerEvent rejects unsupported schema versions (with human_verified present)."""
-    try:
+    with pytest.raises(ValueError):
         LedgerEvent(
             type=LedgerEventType.OBSERVATION,
             schema_version=99,
             payload={"human_verified": True},
         )
-        assert False, "Expected ValueError for unsupported schema version"
-    except ValueError:
-        pass
