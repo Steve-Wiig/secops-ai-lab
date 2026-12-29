@@ -57,7 +57,8 @@ triage_edge_node.sh
 .env
 proposals/
 overnight.sh
-overnight/
+# overnight/ — blanket rule removed (was hiding Python source/new modules).
+# Specific artifact ignore rules below cover logs, json, jsonl, pid, etc.
 __pycache__/
 *.pyc
 .aider*

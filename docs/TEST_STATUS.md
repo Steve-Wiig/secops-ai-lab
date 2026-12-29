@@ -135,3 +135,4 @@ $env:PYTHONIOENCODING='utf-8'; python tools/quality_gate.py
 | `import fastapi` | Success |
 | `import prometheus_client` | Success |
 | `import fcntl` | ModuleNotFoundError (expected on Windows) |
+| `.gitignore` blanket `overnight/` rule | Removed — replaced with comment. Specific artifact rules (`overnight/*.json`, `overnight/*.jsonl`, `__pycache__/`, `*.bak*`, etc.) continue to cover generated artifacts without hiding Python source. `git check-ignore -v` returns nothing for `overnight/budget_manager.py`, `overnight/llm_client.py`, `overnight/redis_state.py`. No untracked artifacts exposed. |
