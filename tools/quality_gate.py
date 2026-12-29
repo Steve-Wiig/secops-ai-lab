@@ -58,8 +58,8 @@ NON_ASYNC_PREFIXES = ('overnight/',)
 
 def is_async_context(filepath):
     """Check if file could contain async routes."""
-    rel = os.path.relpath(filepath, '.')
-    parts = rel.split(os.sep)
+    rel = os.path.relpath(filepath, '.').replace(os.sep, '/')
+    parts = rel.split('/')
     if any(d in NON_ASYNC_DIRS for d in parts):
         return False
     if os.path.basename(rel) in NON_ASYNC_FILES:

@@ -85,14 +85,26 @@ python -m compileall -q .
 $env:PYTHONIOENCODING='utf-8'; python tools/quality_gate.py
 ```
 
-**Last run result:**
-- P0 Critical: 0
-- P1 Warnings: 12 (all "Blocking call" pattern matches)
-- Exit code: 0 (P0 clean)
+**P1-1 Fix — Before / After (Windows path separator bug in `is_async_context`):**
 
-**P1 False Positives on Windows:** All 12 P1 warnings are for blocking calls (`sqlite3.connect`, `time.sleep`) in files under `overnight/` and `engine/`. The quality gate's `is_async_context()` function checks `rel.startswith('overnight/')` but on Windows paths use backslashes (`overnight\`), so these files are incorrectly classified as async-capable. This is a known bug (see REMEDIATION_PLAN finding G4).
+| Metric | Before (buggy) | After (fixed) |
+|--------|----------------|---------------|
+| Total issues | 14 | 5 |
+| P0 Critical | 2 | 2 |
+| P1 Warnings | 11 | 2 |
+| Allowlisted (ℹ️) | 1 | 1 |
 
-**P0 Silent Failure Scan:** The AST-based scan correctly detected no `pass`-only except handlers across the codebase.
+**P1 False Positives Eliminated:** 9 `overnight/` files were incorrectly flagged as "Blocking call" because `is_async_context()` checked `rel.startswith('overnight/')` but on Windows `os.path.relpath` returns backslash-separated paths (`overnight\...`). The fix normalizes `rel` to forward slashes before prefix comparison (`tools/quality_gate.py:61`).
+
+**Remaining P1 Warnings (legitimate):**
+- `engine/autonomous_aider_loop.py:56` — blocking call in async-capable file
+- `engine/block_worker.py:117` — blocking call in async-capable file
+
+**Remaining P0 Issues (pre-existing, not in P1 scope):**
+- `tests/test_ledger.py:59` — pass-only except handler
+- `tests/test_ledger.py:72` — pass-only except handler
+
+**P0 Silent Failure Scan:** The AST-based scan correctly detects `pass`-only except handlers across the codebase.
 
 ---
 
