@@ -270,22 +270,6 @@ def set_default_pool_factory(factory: Callable[[], psycopg2.pool.ThreadedConnect
     with _DEFAULT_POOL_LOCK:
         _DEFAULT_POOL_FACTORY = factory
         _DEFAULT_POOL = None
-def reset_default_pool() -> None:
-    """Reset the default pool (useful for testing)."""
-    global _DEFAULT_POOL, _DEFAULT_POOL_FACTORY
-    with _DEFAULT_POOL_LOCK:
-        pool = _DEFAULT_POOL
-        if pool is not None:
-            try:
-                pool.closeall()
-            except Exception as e:
-                # HARDENED: Fail closed with telemetry
-                import logging
-                logging.error(f'CONTROL-PLANE FAILURE in context_stitcher.py: {e}')
-                raise
-            _DEFAULT_POOL = None
-        if _DEFAULT_POOL_FACTORY is not None:
-            _DEFAULT_POOL_FACTORY = None
 
 if __name__ == "__main__":
     pass
