@@ -53,6 +53,8 @@ NON_ASYNC_FILES = {
     'deferred_dedup.py', 'queue_backpressure_check.py',
     'verify_dashboard.py', 'analyze_escalations_readonly.py',
     'analyze_escalations_readonly_v2.py',
+    'autonomous_aider_loop.py',  # Synchronous worker loop; time.sleep is intentional backoff
+    'block_worker.py',           # Synchronous Redis worker; time.sleep is intentional backoff
 }
 NON_ASYNC_PREFIXES = ('overnight/',)
 
