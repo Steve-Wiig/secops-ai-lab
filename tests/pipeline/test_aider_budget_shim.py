@@ -64,7 +64,7 @@ def test_local_model_does_not_use_broker(tmp_path, monkeypatch):
     assert calls[0]["model"] == "ollama_chat/qwen2.5-coder:3b"
 
 
-@pytest.mark.linux_only
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux-only feature (AF_UNIX/Symlinks/bwrap)")
 def test_openrouter_requires_broker_reservation(tmp_path, monkeypatch):
     socket_path = tmp_path / "budget.sock"
     module, calls = _load_shim(monkeypatch, socket_path)
@@ -114,7 +114,7 @@ def test_openrouter_requires_broker_reservation(tmp_path, monkeypatch):
         server.close()
 
 
-@pytest.mark.linux_only
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux-only feature (AF_UNIX/Symlinks/bwrap)")
 def test_cloud_request_is_blocked_when_budget_denied(tmp_path, monkeypatch):
     socket_path = tmp_path / "budget.sock"
     module, calls = _load_shim(monkeypatch, socket_path)

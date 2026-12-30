@@ -1,4 +1,6 @@
 from pathlib import Path
+import sys
+import pytest
 
 import engine.aider_sandbox as sandbox
 
@@ -39,6 +41,7 @@ def _fake_aider_tree(tmp_path: Path) -> tuple[Path, Path, Path]:
     return tool_root, python_root, aider
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux-only feature (AF_UNIX/Symlinks/bwrap)")
 def test_build_requires_bwrap(tmp_path, monkeypatch):
     _, _, aider = _fake_aider_tree(tmp_path)
 
@@ -63,6 +66,7 @@ def test_build_requires_bwrap(tmp_path, monkeypatch):
         raise AssertionError("sandbox did not fail closed")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux-only feature (AF_UNIX/Symlinks/bwrap)")
 def test_build_bwrap_command_contains_required_containment(tmp_path, monkeypatch):
     tool_root, python_root, aider = _fake_aider_tree(tmp_path)
 
@@ -114,6 +118,7 @@ def test_build_bwrap_command_contains_required_containment(tmp_path, monkeypatch
     assert "/workspace" in command
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux-only feature (AF_UNIX/Symlinks/bwrap)")
 def test_build_has_no_authoritative_repo_mount(tmp_path, monkeypatch):
     _, _, aider = _fake_aider_tree(tmp_path)
 
@@ -142,6 +147,7 @@ def test_build_has_no_authoritative_repo_mount(tmp_path, monkeypatch):
 
     assert str(authoritative.resolve()) not in command
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux-only feature (AF_UNIX/Symlinks/bwrap)")
 def test_dns_resolver_is_bound_read_only(tmp_path):
     from engine.aider_sandbox import build_aider_sandbox_command
 

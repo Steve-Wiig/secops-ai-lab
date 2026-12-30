@@ -109,8 +109,8 @@ def test_rejected_proposal_persists_both_votes_and_skips_backlog(
 
 
 def test_processor_and_gate_share_three_value_contract():
-    gate = Path("engine/consensus_gate.py").read_text()
-    processor = Path("tools/process_oracle.py").read_text()
+    gate = Path("engine/consensus_gate.py").read_text(encoding='utf-8')
+    processor = Path("tools/process_oracle.py").read_text(encoding='utf-8')
 
     assert "return approved, vote1, vote2" in gate
     assert "return approved, audit_log" not in gate

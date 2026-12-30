@@ -1,5 +1,6 @@
 import json
 import socket
+import sys
 from pathlib import Path
 
 import pytest
@@ -7,7 +8,7 @@ import pytest
 from engine.development_budget_broker import DevelopmentBudgetBroker
 from overnight.budget_manager import APIBudgetManager
 
-pytestmark = pytest.mark.linux_only
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Linux-only feature (AF_UNIX/Symlinks/bwrap)")
 
 
 def _budget(tmp_path: Path) -> APIBudgetManager:
