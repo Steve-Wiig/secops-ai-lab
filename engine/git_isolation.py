@@ -20,9 +20,16 @@ def _validate_branch_name(branch_name: str) -> None:
     """Reject branch names that could escape the worktree directory via path traversal."""
     if not branch_name:
         raise ValueError("branch_name must not be empty")
-    # Reject absolute paths
-    if os.path.isabs(branch_name):
+    # Reject null bytes anywhere in the name (not just standalone "\x00" segment)
+    if "\x00" in branch_name:
+        raise ValueError(f"branch_name must not contain null bytes: {branch_name!r}")
+    # Reject absolute paths: POSIX leading slash, UNC leading backslash,
+    # Windows drive-letter prefix (e.g. "C:/", "C:\\").
+    if branch_name.startswith("/") or branch_name.startswith("\\"):
         raise ValueError(f"branch_name must not be absolute: {branch_name!r}")
+    if (len(branch_name) >= 3 and branch_name[1] == ":"
+            and branch_name[0].isalpha() and branch_name[2] in "/\\"):
+        raise ValueError(f"branch_name must not be a Windows drive path: {branch_name!r}")
     # Reject any path segment that could traverse directories
     for segment in branch_name.replace("\\", "/").split("/"):
         if segment in _BRANCH_NAME_FORBIDDEN or ".." in segment:
