@@ -24,6 +24,8 @@ _SOCKET_ENV = "AIDER_BUDGET_SOCKET"
 
 _METADATA_BLOCKED_HOSTS = frozenset({
     "raw.githubusercontent.com",
+    "169.254.169.254",
+    "metadata.google.internal",
 })
 
 _METADATA_ALLOWED_OPENROUTER_PREFIX = "/api/"
@@ -50,6 +52,8 @@ def _is_blocked_metadata_url(url: object) -> bool:
     host = (parsed.hostname or "").lower()
     path = parsed.path or ""
 
+    # Cloud instance metadata endpoints are security-critical: block them
+    # regardless of path or protocol (SSRF protection).
     if host in _METADATA_BLOCKED_HOSTS:
         return True
 

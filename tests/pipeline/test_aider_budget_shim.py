@@ -208,15 +208,12 @@ def test_metadata_url_policy_blocks_remote_metadata():
 def test_metadata_network_gate_blocks_requests(monkeypatch):
     import requests
 
-    import engine.aider_budget_shim as module
+    # Load the shim the same way the passing sibling tests do
+    # (via _load_shim with a mocked litellm).
+    socket_path = __import__("pathlib").Path("/tmp/nonexistent-budget.sock")
+    module, calls = _load_shim(monkeypatch, socket_path)
 
     # Force a clean gate installation state for this test.
-    monkeypatch.setattr(
-        requests.sessions.Session,
-        "request",
-        requests.sessions.Session.request,
-    )
-
     monkeypatch.delattr(
         requests,
         "_soc_autopilot_metadata_gate_installed",
@@ -225,9 +222,12 @@ def test_metadata_network_gate_blocks_requests(monkeypatch):
 
     module._install_metadata_network_gate()
 
+    # Request a metadata endpoint through a real Session and assert the gate
+    # raises RuntimeError.
+    # Use requests.sessions.Session directly: the conftest autouse
+    # neutralize_network fixture patches requests.Session with a MagicMock,
+    # so requests.Session() would not return a real Session instance.
+    session = requests.sessions.Session()
     with __import__("pytest").raises(RuntimeError, match="metadata network request blocked"):
-        requests.get(
-            "https://raw.githubusercontent.com/BerriAI/litellm/main/"
-            "model_prices_and_context_window.json"
-        , timeout=30)
+        session.request("GET", "http://169.254.169.254/latest/meta-data/", timeout=30)
 
