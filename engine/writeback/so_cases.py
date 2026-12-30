@@ -10,6 +10,7 @@ import logging
 from typing import Any, Dict
 from engine.errors import SocAutopilotError
 from engine.writeback.authorization import Authorization
+from engine.ledger import _p0_action_gate
 from contracts.incident_context import IncidentContext
 from engine.observability import record_writeback
 
@@ -38,7 +39,11 @@ class SOCasesWriteback:
             raise WritebackAuthorizationError("Parameter hash mismatch. Payload may have been altered.")
         if auth.is_expired():
             raise WritebackAuthorizationError("Authorization has expired.")
-        
+
+        # Model B: action-time gate — unverified authorization cannot drive
+        # a real-world writeback action.
+        _p0_action_gate(auth)
+
         try:
             if auth.action == "NO_ACTION":
                 result = "NO_ACTION: Incident logged, no external action taken."

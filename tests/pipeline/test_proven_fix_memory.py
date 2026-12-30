@@ -36,7 +36,8 @@ def test_store_and_retrieve_round_trip(memory_env):
             memory_env / "engine" / "queue.py",
             issue,
             "<<<<<<< SEARCH\nold_code\n=======\nnew_code\n>>>>>>> REPLACE",
-            "Root Cause: f-string interpolation"
+            "Root Cause: f-string interpolation",
+            human_verified=True,
         )
 
         # Retrieve with a similar advisory
@@ -58,7 +59,7 @@ def test_retrieve_no_match_returns_empty(memory_env):
 
         # Store a security fix
         issue = {"category": "security", "description": "SQL injection"}
-        si._store_proven_fix(memory_env / "x.py", issue, "diff", "")
+        si._store_proven_fix(memory_env / "x.py", issue, "diff", "", human_verified=True)
 
         # Try to retrieve with a completely different advisory
         different_issue = {"category": "performance", "description": "memory leak in event loop"}
@@ -84,7 +85,7 @@ def test_store_is_nonblocking(memory_env):
     # Point to a non-writable path
     with patch.object(si, 'PROVEN_FIXES_PATH', Path("/nonexistent/dir/file.jsonl")):
         # Should not raise
-        si._store_proven_fix(Path("x.py"), {"category": "test"}, "diff", "")
+        si._store_proven_fix(Path("x.py"), {"category": "test"}, "diff", "", human_verified=True)
 
 
 def test_multiple_fixes_retrieved_in_relevance_order(memory_env):
@@ -95,9 +96,9 @@ def test_multiple_fixes_retrieved_in_relevance_order(memory_env):
          patch.object(si, 'ROOT', memory_env):
 
         # Store two security fixes and one performance fix
-        si._store_proven_fix(Path("a.py"), {"category": "security", "description": "SQL injection in query"}, "fix1", "")
-        si._store_proven_fix(Path("b.py"), {"category": "performance", "description": "slow loop"}, "fix2", "")
-        si._store_proven_fix(Path("c.py"), {"category": "security", "description": "SQL injection via parameter"}, "fix3", "")
+        si._store_proven_fix(Path("a.py"), {"category": "security", "description": "SQL injection in query"}, "fix1", "", human_verified=True)
+        si._store_proven_fix(Path("b.py"), {"category": "performance", "description": "slow loop"}, "fix2", "", human_verified=True)
+        si._store_proven_fix(Path("c.py"), {"category": "security", "description": "SQL injection via parameter"}, "fix3", "", human_verified=True)
 
         # Retrieve for a SQL injection advisory
         result = si._retrieve_similar_fixes({"category": "security", "description": "SQL injection in f-string"})

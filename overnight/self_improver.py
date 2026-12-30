@@ -38,6 +38,7 @@ from overnight.advisory_budget import (
     should_continue, begin_model_attempt, record_failure,
 )
 from contracts.promotion_state import PromotionState
+from engine.ledger import _p0_action_gate
 from overnight.llm_client import generate, load_api_keys, strip_fences, gemini_pre_analysis, _call_gemini
 from overnight.budget_manager import APIBudgetManager
 from overnight.code_reviewer import review_file, extract_json_from_response, build_review_prompt, get_file_context
@@ -799,7 +800,7 @@ def _legacy_store_proven_fix_disabled(file_path, issue, diff_text, forensic_cont
 
 
 
-def _store_proven_fix(file_path, issue, diff_text, forensic_context):
+def _store_proven_fix(file_path, issue, diff_text, forensic_context, human_verified: bool = False):
     """
     Compatibility wrapper for legacy tests and integrations.
 
@@ -816,6 +817,9 @@ def _store_proven_fix(file_path, issue, diff_text, forensic_context):
 
     This wrapper exists only to preserve historical storage semantics
     while routing through the authoritative promotion writer.
+
+    Model B: The human gate fires at ACTION time. An unverified
+    candidate cannot be promoted to MERGED.
     """
 
     candidate = {
@@ -827,6 +831,7 @@ def _store_proven_fix(file_path, issue, diff_text, forensic_context):
         ),
         "timestamp": datetime.now().isoformat(),
         "merged_by": "legacy-compat",
+        "human_verified": human_verified,
 
         # Legacy retrieval evidence.
         "category": issue.get("category", "unknown"),
@@ -836,6 +841,9 @@ def _store_proven_fix(file_path, issue, diff_text, forensic_context):
         "forensic_summary": forensic_context[:300]
             if forensic_context else "",
     }
+
+    # Model B: action-time gate — unverified candidates cannot be promoted.
+    _p0_action_gate(candidate)
 
     try:
         return write_proven_fix(

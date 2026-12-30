@@ -27,6 +27,7 @@ def _auth(incident_id="INC-001", action="ESCALATE"):
     return create_authorization(
         decision_id="DEC-001", incident_id=incident_id,
         action=action, target="so_cases", parameters=PARAMS,
+        human_verified=True,
     )
 
 

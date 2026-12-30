@@ -25,6 +25,7 @@ class Authorization(BaseModel):
     parameters_hash: str  # SHA256 hash of the action parameters
     expiration: str
     signer: str = "deterministic_policy_engine_v1"
+    human_verified: bool = False
 
     def is_expired(self) -> bool:
         try:
@@ -50,7 +51,8 @@ def create_authorization(
     action: str,
     target: str,
     parameters: Dict[str, Any],
-    ttl_minutes: int = 5
+    ttl_minutes: int = 5,
+    human_verified: bool = False,
 ) -> Authorization:
     """Create a time-bound, parameter-bound authorization."""
     param_str = json.dumps(parameters, sort_keys=True, separators=(',', ':'))
@@ -64,7 +66,8 @@ def create_authorization(
         action=action,
         target=target,
         parameters_hash=param_hash,
-        expiration=expiration
+        expiration=expiration,
+        human_verified=human_verified,
     )
 
 

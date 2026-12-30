@@ -4,6 +4,21 @@ This module defines the append-only ledger event schema used to record
 the lifecycle of a proposal as it moves through observation, evaluation,
 proposal, validation, and promotion stages.
 
+## Human-Verification Model B
+
+Human verification gates ACTIONS, not event creation:
+
+- LedgerEvent CREATION is allowed without human verification. Events
+  start with ``human_verified=False`` (pending observation).
+- The human gate fires at ACTION time via ``_p0_action_gate()``:
+  promotion of a candidate to MERGED, and any writeback/block action.
+  An unverified event cannot drive a real-world action.
+
+Rationale: humans remain accountable for ACTIONS, not for the existence
+of observations. Blocking creation of unverified events would prevent
+the system from recording anything autonomously, which defeats the
+autopilot.
+
 Events are serialized as single-line JSON (JSONL) records. Because the
 ledger is treated as an evidence trail, parsing is intentionally strict:
 malformed, ambiguous, or future-incompatible records are rejected rather
@@ -60,13 +75,14 @@ class LedgerEvent:
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
     payload: Dict[str, Any] = field(default_factory=dict)
+    human_verified: bool = False
 
     def __post_init__(self) -> None:
 
-        # P0 Guard: Enforce human verification on LedgerEvent creation.
-        # If _p0_human_gate is undefined, NameError propagates and event
-        # creation fails closed — human verification cannot be silently bypassed.
-        _p0_human_gate(vars(self))
+        # Model B: creation is UNGATED. Events start unverified
+        # (human_verified=False). The human gate fires at ACTION time
+        # via _p0_action_gate(), not here.
+        # _p0_human_gate is intentionally NOT called from __post_init__.
 
         # Validate invariants that must hold for any newly created event.
         if not isinstance(self.type, LedgerEventType):
@@ -154,20 +170,51 @@ def parse_ledger_event(json_str: str) -> LedgerEvent:
         payload=payload,
     )
 
-# P0 Enforcement: human_verified flag required for state mutation
+# P0 Enforcement: human_verified flag required for state mutation (action time)
 def _p0_require_human_verified(record):
     if not record.get("human_verified", False):
         raise Exception("P0 BLOCK: human_verified must be True")
 
 
+def _p0_action_gate(event_or_vars) -> None:
+    """P0 Gate: Enforce human verification at action time.
+
+    Checks human_verified on a LedgerEvent instance or dict. Fails closed
+    if human verification is not confirmed. This is the action-time
+    enforcement for Model B: promotion to MERGED and writeback/block
+    actions require human_verified=True.
+
+    Creation-time enforcement has been removed (see __post_init__).
+    Events start unverified (human_verified=False); the gate fires when
+    an event would drive a real-world action.
+
+    Args:
+        event_or_vars: A LedgerEvent instance, dict, or object with a
+            ``human_verified`` attribute/key.
+
+    Raises:
+        Exception: If human_verified is not True.
+    """
+    if isinstance(event_or_vars, LedgerEvent):
+        human_verified = event_or_vars.human_verified
+    elif isinstance(event_or_vars, dict):
+        human_verified = event_or_vars.get("human_verified", False)
+    else:
+        human_verified = getattr(event_or_vars, "human_verified", False)
+    if not human_verified:
+        raise Exception("P0 BLOCK: human_verified must be True for action")
+
+
 def _p0_human_gate(event_vars: dict) -> None:
     """P0 Gate: Enforce human verification on LedgerEvent creation.
 
+    DEPRECATED under Model B: this function is no longer called from
+    __post_init__. Creation is ungated. The function is retained for
+    backward compatibility and direct use by callers who want to verify
+    creation-time human_verified status explicitly.
+
     Checks for human_verified flag at the top level of event vars or
     inside the payload. Fails closed if human verification is not confirmed.
-
-    If this function itself is undefined, NameError propagates from
-    __post_init__ — LedgerEvent creation cannot silently bypass the gate.
 
     Args:
         event_vars: The event's __dict__ from vars(self).

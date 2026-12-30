@@ -54,7 +54,8 @@ def test_authorization_incident_mismatch():
         incident_id=str(uuid4()), # Different UUID
         action="ESCALATE",
         target="so_cases",
-        parameters={"reason": "test"}
+        parameters={"reason": "test"},
+        human_verified=True,
     )
     
     with pytest.raises(WritebackAuthorizationError) as exc_info:
@@ -72,7 +73,8 @@ def test_authorization_parameter_tampering():
         incident_id=inc_id_str,
         action="ESCALATE",
         target="so_cases",
-        parameters={"reason": "original"}
+        parameters={"reason": "original"},
+        human_verified=True,
     )
     
     tampered_params = {"reason": "original", "escalate_to_admin": True}
@@ -93,7 +95,8 @@ def test_authorization_expired():
         action="ESCALATE",
         target="so_cases",
         parameters={"reason": "test"},
-        ttl_minutes=0
+        ttl_minutes=0,
+        human_verified=True,
     )
     # Force expiration
     auth.expiration = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()

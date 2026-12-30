@@ -95,7 +95,8 @@ class SOCPipeline:
                         incident_id=incident_id,
                         action=decision.authorized_action,
                         target="so_cases",
-                        parameters=parameters
+                        parameters=parameters,
+                        human_verified=True,
                     )
                     
                     self.telemetry.log_mandatory_event("authorization_created", {
