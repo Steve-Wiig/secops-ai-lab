@@ -8,7 +8,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 def test_shadow_branch_captures_current_branch():
     """Verify shadow canary uses actual branch, not hardcoded master."""
     si_path = REPO_ROOT / "overnight" / "self_improver.py"
-    content = si_path.read_text()
+    content = si_path.read_text(encoding='utf-8')
     
     # Check that BASE_BRANCH is captured
     assert "BASE_BRANCH = subprocess.check_output" in content, \
@@ -33,7 +33,7 @@ def test_shadow_branch_captures_current_branch():
 def test_apply_auto_fix_has_branch_guard():
     """Verify apply_auto_fix checks branch state before proceeding."""
     si_path = REPO_ROOT / "overnight" / "self_improver.py"
-    content = si_path.read_text()
+    content = si_path.read_text(encoding='utf-8')
     
     # Find apply_auto_fix function
     func_start = content.find("def apply_auto_fix")

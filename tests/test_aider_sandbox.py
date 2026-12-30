@@ -23,7 +23,7 @@ class TestValidateBudgetWiringHappyPath:
         result = _validate_budget_wiring(None, None)
         assert result == (None, None)
 
-    @pytest.mark.linux_only
+    @pytest.mark.skipif(sys.platform == "win32", reason="Linux-only feature (AF_UNIX/Symlinks/bwrap)")
     def test_valid_socket_and_shim(self):
         """Valid socket and shim paths are returned resolved."""
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -55,7 +55,7 @@ class TestValidateBudgetWiringEdgeCases:
         """Explicitly passing None for both is valid."""
         assert _validate_budget_wiring(None, None) == (None, None)
 
-    @pytest.mark.linux_only
+    @pytest.mark.skipif(sys.platform == "win32", reason="Linux-only feature (AF_UNIX/Symlinks/bwrap)")
     def test_socket_path_with_trailing_slash(self):
         """Socket path with trailing separator still works."""
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -117,7 +117,7 @@ class TestValidateBudgetWiringErrorCases:
                 return
             raise AssertionError("Expected RuntimeError for non-socket file")
 
-    @pytest.mark.linux_only
+    @pytest.mark.skipif(sys.platform == "win32", reason="Linux-only feature (AF_UNIX/Symlinks/bwrap)")
     @patch("os.getuid", return_value=9999)
     def test_socket_not_owned_by_current_user_raises(self, mock_getuid):
         """Socket owned by different UID raises RuntimeError."""
@@ -141,7 +141,7 @@ class TestValidateBudgetWiringErrorCases:
                 return
             raise AssertionError("Expected RuntimeError for socket owned by different UID")
 
-    @pytest.mark.linux_only
+    @pytest.mark.skipif(sys.platform == "win32", reason="Linux-only feature (AF_UNIX/Symlinks/bwrap)")
     def test_world_writable_socket_raises(self):
         """World-writable socket raises RuntimeError."""
         with tempfile.TemporaryDirectory() as tmpdir:

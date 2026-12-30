@@ -6,14 +6,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _canary_block() -> str:
-    source = (ROOT / "overnight" / "self_improver.py").read_text()
+    source = (ROOT / "overnight" / "self_improver.py").read_text(encoding='utf-8')
     start = source.index("if run_canary(modified_paths):")
     end = source.index("else:", start)
     return source[start:end]
 
 
 def test_unmerged_canary_is_not_reported_as_merged():
-    source = (ROOT / "overnight" / "self_improver.py").read_text()
+    source = (ROOT / "overnight" / "self_improver.py").read_text(encoding='utf-8')
 
     assert "CANARY PASSED: Merged to master" not in source
     assert "Canary passed; awaiting human review/merge" in source
@@ -34,7 +34,7 @@ def test_canary_does_not_store_proven_fix():
 
 
 def test_pi_approval_is_not_code_application():
-    source = (ROOT / "tools" / "pi_redis_ingestor.py").read_text()
+    source = (ROOT / "tools" / "pi_redis_ingestor.py").read_text(encoding='utf-8')
 
     assert (
         '"PI_APPROVED" if verdict.get("approved") else "PI_REJECTED"'
@@ -52,7 +52,7 @@ def test_live_ledger_is_valid_jsonl():
     if not ledger.exists():
         return
 
-    for line_no, line in enumerate(ledger.read_text().splitlines(), 1):
+    for line_no, line in enumerate(ledger.read_text(encoding='utf-8').splitlines(), 1):
         if line.strip():
             try:
                 json.loads(line)

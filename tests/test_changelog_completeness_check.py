@@ -23,6 +23,7 @@ def git_repo(tmp_path):
     subprocess.run(["git", "tag", "v1.0.0"], check=True)
     return tmp_path
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows file lock/symlink issue during cleanup")
 def test_not_a_git_repo():
     """Test behavior when not in a git repository."""
     # Create a temp dir without git
