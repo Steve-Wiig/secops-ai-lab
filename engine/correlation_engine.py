@@ -26,7 +26,7 @@ class CorrelationState:
                 last_seen=now,
                 alerts=[event],
                 entities=IncidentEntities(),
-                timeline=[{"timestamp": event.received_at.isoformat()}],
+                timeline=[{"timestamp": event.received_at.isoformat(), "event_id": str(getattr(event, "event_id", "") or "")}],
             )
             self._incidents.append(incident)
             incidents.append(incident)
