@@ -119,6 +119,15 @@
 **Action:** No change needed. Remove from active task list.  
 **Acceptance:** `import overnight.budget_manager` succeeds on Windows (already verified).
 
+
+#### P1-4: Streaming correlation feature gap — document as unfinished feature
+**Files:** `tests/test_correlation_streaming.py`, `engine/soc_pipeline.py`, `engine/correlation_engine.py`
+**Problem:** Streaming correlation feature gap: soc_pipeline uses CorrelationState wrap-only; real entity grouping exists in CorrelationEngine (_find_matching_incident, expiry) but is NOT wired into soc_pipeline. Options: (a) wire CorrelationEngine into soc_pipeline for real grouping, or (b) implement transitive/merge/expiry/size-cap in CorrelationState.
+**Notes:** tools/migrations/setup_step1.py duplicates these correlation scenarios (its own CorrelationState at :78 + copies of the streaming tests at :225-273) — candidate for cleanup.
+**Status:** The 6 streaming tests in `tests/test_correlation_streaming.py` are marked skipped (wrap-only stub; tracked in this backlog).
+**Risk:** None — documentation only; tests remain skipped, no production logic changed.
+**Acceptance:** Entry present in this plan; streaming tests skipped; no P0 regressions.
+
 ---
 
 ### P2 — Maintainability and Dead-Code Reduction
