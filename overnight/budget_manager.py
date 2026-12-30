@@ -105,7 +105,7 @@ class APIBudgetManager:
         usage_file: Optional[Path] = None,
         lock_file: Optional[Path] = None,
     ):
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self.limits = limits or LIMITS
         self.usage_file = Path(usage_file) if usage_file else USAGE_FILE
         self.lock_file = Path(lock_file) if lock_file else LOCK_FILE
