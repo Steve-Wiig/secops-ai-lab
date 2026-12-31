@@ -27,7 +27,7 @@ def test_defeat_signature_is_unique(tmp_path):
     # Same failure identity should deduplicate.
     assert append_unique(path, second) is False
 
-    records = load_records(path)
+    records = list(load_records(path))
 
     assert len(records) == 1
     assert records[0]["signature"] == "abc123"

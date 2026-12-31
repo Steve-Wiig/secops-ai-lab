@@ -13,7 +13,7 @@ def test_append_record_preserves_events(tmp_path):
     append_record(path, event)
     append_record(path, event)
 
-    records = load_records(path)
+    records = list(load_records(path))
 
     assert len(records) == 2
     assert records[0]["signature"] == "abc"
