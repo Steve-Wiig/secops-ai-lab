@@ -76,3 +76,8 @@ llm_review_packets/
 *.py.bak
 AUTO_BACKLOG.md
 overnight/improvement_ledger.jsonl
+
+# Aider/analysis scratch artifacts (never commit)
+.tmp_*
+pytest_*.txt
+collect_output.txt
