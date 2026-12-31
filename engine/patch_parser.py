@@ -22,7 +22,6 @@ This module is responsible for:
 
 from __future__ import annotations
 
-import difflib
 import logging
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
@@ -31,7 +30,6 @@ logger = logging.getLogger("soc_autopilot.patch_parser")
 logger.setLevel(logging.INFO)
 
 MAX_LINES_CHANGED_PER_PATCH_SET = 500
-FUZZY_SIMILARITY_THRESHOLD = 0.85
 SEARCH_BLOCK_MARKER = "<<<<<<< SEARCH"
 DIVIDER_MARKER = "======="
 REPLACE_BLOCK_MARKER = ">>>>>>> REPLACE"
@@ -172,56 +170,14 @@ def _find_exact_match(source_lines: List[str], search_lines: Tuple[str, ...]) ->
     return None
 
 
-def _find_fuzzy_match(
-    source_lines: List[str], search_lines: Tuple[str, ...]
-) -> Optional[Tuple[int, float]]:
-    """
-    Find the best fuzzy match for ``search_lines`` within ``source_lines``.
-
-    Slides a window of exactly ``len(search_lines)`` lines across the
-    source and computes a similarity ratio against ``search_lines`` for
-    each window, keeping the best result.
-
-    Args:
-        source_lines: The lines of the source file.
-        search_lines: The lines to fuzzily match, in order.
-
-    Returns:
-        A tuple of ``(start_index, similarity_ratio)`` for the best match
-        if its ratio meets ``FUZZY_SIMILARITY_THRESHOLD``, otherwise
-        ``None``. An empty ``search_lines`` matches at index 0 with a
-        ratio of ``1.0``.
-    """
-    if not search_lines:
-        return (0, 1.0)
-    search_str = "\n".join(search_lines)
-    best_ratio = 0.0
-    best_idx = -1
-    search_len = len(search_lines)
-    # Reuse a single SequenceMatcher instance to avoid O(n*m) object allocation.
-    matcher = difflib.SequenceMatcher(None, "", search_str, autojunk=False)
-    # Slide a window of the EXACT same size to prevent ratio dilution.
-    for idx in range(len(source_lines) - search_len + 1):
-        window = "\n".join(source_lines[idx: idx + search_len])
-        matcher.set_seq1(window)
-        ratio = matcher.ratio()
-        if ratio > best_ratio:
-            best_ratio = ratio
-            best_idx = idx
-    if best_ratio >= FUZZY_SIMILARITY_THRESHOLD:
-        return (best_idx, best_ratio)
-    return None
-
-
 def apply_patches(source_content: str, blocks: List[PatchBlock]) -> PatchResult:
     """
     Resolve and apply a list of ``PatchBlock`` instances to source content.
 
-    Each block's ``search_lines`` is located in the source (exact match
-    first, then fuzzy match), the total lines changed is checked against
-    ``MAX_LINES_CHANGED_PER_PATCH_SET``, overlapping blocks are rejected,
-    and the resolved blocks are applied from bottom to top so that earlier
-    line indices remain valid.
+    Each block's ``search_lines`` is located in the source via exact match,
+    the total lines changed is checked against ``MAX_LINES_CHANGED_PER_PATCH_SET``,
+    overlapping blocks are rejected, and the resolved blocks are applied from
+    bottom to top so that earlier line indices remain valid.
 
     Args:
         source_content: The original file content.
@@ -251,24 +207,15 @@ def apply_patches(source_content: str, blocks: List[PatchBlock]) -> PatchResult:
                 f"{MAX_LINES_CHANGED_PER_PATCH_SET} limit."
             )
         start_idx = _find_exact_match(source_lines, block.search_lines)
-        is_fuzzy = False
-        ratio = 1.0
         if start_idx is None:
-            fuzzy_result = _find_fuzzy_match(source_lines, block.search_lines)
-            if fuzzy_result:
-                start_idx, ratio = fuzzy_result
-                is_fuzzy = True
-            else:
-                raise PatchApplyError(
-                    f"SEARCH block not found (Exact & Fuzzy < {FUZZY_SIMILARITY_THRESHOLD})."
-                )
+            raise PatchApplyError("SEARCH block not found.")
         resolved_blocks.append(
             PatchBlock(
                 search_lines=block.search_lines,
                 replace_lines=block.replace_lines,
                 original_start_line=start_idx,
-                is_fuzzy_match=is_fuzzy,
-                similarity_ratio=ratio,
+                is_fuzzy_match=False,
+                similarity_ratio=1.0,
             )
         )
     resolved_blocks.sort(key=lambda b: b.original_start_line)

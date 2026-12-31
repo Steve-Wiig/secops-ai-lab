@@ -1,7 +1,7 @@
 import pytest
 from engine.patch_parser import (
     process_llm_patch, parse_patch_blocks, PatchParseError,
-    PatchApplyError, ScopeBudgetExceededError, FUZZY_SIMILARITY_THRESHOLD,
+    PatchApplyError, ScopeBudgetExceededError,
 )
 
 SAMPLE_PY_FILE = """def hello_world():
@@ -35,10 +35,22 @@ def test_fuzzy_match_missing_indent():
         "        self.value = val\n"
         ">>>>>>> REPLACE"
     )
-    res = process_llm_patch(SAMPLE_PY_FILE, patch)
-    assert res.success
-    assert res.blocks[0].is_fuzzy_match is True
-    assert res.blocks[0].similarity_ratio > FUZZY_SIMILARITY_THRESHOLD
+    with pytest.raises(PatchApplyError, match="SEARCH block not found"):
+        process_llm_patch(SAMPLE_PY_FILE, patch)
+
+def test_fuzzy_fallback_rejected():
+    """A near-miss SEARCH block (one character changed) must not be applied."""
+    patch = (
+        "<<<<<<< SEARCH\n"
+        "def hello_world():\n"
+        "    print(\"Hello, World!x\")\n"
+        "=======\n"
+        "def hello_world():\n"
+        '    print("Hello, LOCAL-SOC!")\n'
+        ">>>>>>> REPLACE"
+    )
+    with pytest.raises(PatchApplyError, match="SEARCH block not found"):
+        process_llm_patch(SAMPLE_PY_FILE, patch)
 
 def test_fuzzy_reject_below_threshold():
     patch = "<<<<<<< SEARCH\ncompletely_different_function():\n    pass\n=======\nmalicious_code()\n>>>>>>> REPLACE"
