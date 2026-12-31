@@ -2,7 +2,19 @@ import os
 import sys
 import tempfile
 import pytest
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    # fcntl is Linux-only; provide a minimal mock for Windows compatibility
+    import types
+
+    fcntl = types.SimpleNamespace(
+        LOCK_EX=1,
+        LOCK_UN=2,
+        LOCK_NB=4,
+        flock=lambda *a, **k: None,
+    )
+    sys.modules["fcntl"] = fcntl
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
@@ -35,6 +47,7 @@ def test_empty_outbox(sync_env, capsys):
     syncer_mod.sync()
     assert "Outbox empty" in capsys.readouterr().out
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux-only feature: verify_archive_destination uses forward-slash path separator")
 def test_archive_inside_outbox_trap(sync_env, capsys):
     """verify_archive_destination must reject destinations inside the outbox."""
     syncer_mod, outbox, archive, lock = sync_env
@@ -74,6 +87,7 @@ def test_rsync_vanished_files(sync_env, capsys):
 
     assert "vanished source files" in capsys.readouterr().out
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux-only feature: fcntl file locking not available on Windows")
 def test_concurrent_syncers(sync_env, capsys):
     syncer_mod, outbox, archive, lock = sync_env
 
