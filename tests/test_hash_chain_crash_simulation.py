@@ -97,8 +97,11 @@ class SQLiteCursor:
         self._conn = sqlite_conn
         self._cur = sqlite_conn.cursor()
         self._closed = False
+        self.connection = SimpleNamespace(encoding="UTF8")
 
     def execute(self, sql: str, params: tuple = ()) -> None:
+        if isinstance(sql, bytes):
+            sql = sql.decode("utf-8")
         self._cur.execute(sql, params)
 
     def fetchone(self) -> tuple | None:
@@ -127,6 +130,27 @@ class SQLiteCursor:
         else:
             for row in rows:
                 self._cur.execute(sql, row)
+
+    def mogrify(self, template: bytes, args: tuple) -> bytes:
+        """Interpolate args into a bytes template, replacing %s placeholders.
+
+        psycopg2's execute_values calls cur.mogrify() to build parameterized
+        query fragments. We mimic this for SQLite by escaping string values
+        and substituting them into the template.
+        """
+        result = template
+        for arg in args:
+            if arg is None:
+                replacement = b"NULL"
+            elif isinstance(arg, str):
+                escaped = arg.replace("'", "''")
+                replacement = ("'" + escaped + "'").encode("utf-8")
+            elif isinstance(arg, bytes):
+                replacement = arg
+            else:
+                replacement = str(arg).encode("utf-8")
+            result = result.replace(b"%s", replacement, 1)
+        return result
 
     def __enter__(self):
         return self
