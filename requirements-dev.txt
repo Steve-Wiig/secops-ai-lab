@@ -1,0 +1,10 @@
+# Development/test dependencies for running the test suite.
+# Install with: pip install -r requirements-dev.txt
+# This file extends requirements.txt (runtime deps) with packages
+# required by tests but not needed at runtime.
+
+-r requirements.txt
+
+fastapi==0.170.8
+pydantic==2.14.4
+pytest-mock==3.17.0

@@ -118,4 +118,30 @@ pytest -m "not linux_only"
 - AF_UNIX socket support (Linux only)
 - Git (for worktree-based tests)
 
+## Running Tests
+
+Install development dependencies (includes runtime deps via `requirements.txt`):
+
+```bash
+pip install -r requirements-dev.txt
+```
+
+Run the full test suite:
+
+```bash
+pytest
+```
+
+Run only non-Linux-specific tests (e.g. on macOS/Windows):
+
+```bash
+pytest -m "not linux_only"
+```
+
+Run a specific test file:
+
+```bash
+pytest tests/test_correlation_streaming.py
+```
+
 This is an independently developed learning and engineering project. It is not affiliated with, endorsed by, or intended as a reconstruction or substitute for any commercial security-vendor product.
