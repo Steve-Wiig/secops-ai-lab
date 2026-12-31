@@ -66,3 +66,17 @@ def test_empty_events_no_crash():
     state = CorrelationState()
     # Should not raise any exception
     state.add_events([])
+
+
+def test_timeline_contains_event_id():
+    """After add_events, verify the resulting incident's timeline entries contain event_id."""
+    state = CorrelationState()
+    now = datetime.now(timezone.utc)
+    expected_event_id = uuid4()
+    event = _make_envelope(src_ip="10.0.0.3", timestamp=now, event_id=expected_event_id)
+    incidents = state.add_events([event])
+    assert len(incidents) == 1
+    assert any(
+        str(entry.get("event_id")) == str(expected_event_id)
+        for entry in incidents[0].timeline
+    ), f"Expected timeline to contain event_id {expected_event_id}, got {incidents[0].timeline}"
